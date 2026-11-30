@@ -8,7 +8,9 @@ struct TasksView: View {
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var addingNote = false
-    @State private var showDone = false
+    /// Finished work stays on its day so earlier days can be looked back on;
+    /// this hides it when the driver wants only what is left to do.
+    @State private var hideFinished = false
     @State private var startingPickup = false
     @State private var showingCalendar = false
     @State private var pickedDay: Date?
@@ -18,11 +20,17 @@ struct TasksView: View {
     // A removed task is gone for good, not just hidden — "finished" only
     // ever means Done here, never Dismissed, so there's no toggle that ever
     // brings a removed task back.
-    private var visible: [DriverTask] { tasks.filter { showDone ? $0.status != "DISMISSED" : $0.isOpen } }
+    private var kept: [DriverTask] { tasks.filter { $0.status != "DISMISSED" } }
 
+    private var visible: [DriverTask] { hideFinished ? kept.filter(\.isOpen) : kept }
+
+    /// Newest day first; on each day, what is left to do comes before what is done.
     private var days: [(day: String, tasks: [DriverTask])] {
         let grouped = Dictionary(grouping: visible) { $0.workDate ?? "" }
-        return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
+        return grouped.keys.sorted(by: >).map { day in
+            let group = grouped[day] ?? []
+            return (day, group.filter(\.isOpen) + group.filter { !$0.isOpen })
+        }
     }
 
     /// In calendar view, one chosen day; otherwise every day, same as Trips.
@@ -36,7 +44,7 @@ struct TasksView: View {
     }
 
     private var markedDays: Set<Date> {
-        Set(days.compactMap { Format.date(iso: $0.day) })
+        Set(kept.compactMap { $0.workDate }.compactMap { Format.date(iso: $0) })
     }
 
     var body: some View {
@@ -54,12 +62,12 @@ struct TasksView: View {
                         .accessibilityLabel(showingCalendar ? "Show the list" : "Show a calendar")
 
                         Button {
-                            showDone.toggle()
+                            hideFinished.toggle()
                         } label: {
-                            Image(systemName: showDone ? "eye.slash" : "eye")
+                            Image(systemName: hideFinished ? "eye" : "eye.slash")
                         }
                         .buttonStyle(IconButtonStyle())
-                        .accessibilityLabel(showDone ? "Hide finished tasks" : "Show finished tasks")
+                        .accessibilityLabel(hideFinished ? "Show finished tasks" : "Hide finished tasks")
 
                         Button {
                             addingNote = true
@@ -78,7 +86,7 @@ struct TasksView: View {
 
                     if !loading && visible.isEmpty && errorMessage == nil {
                         EmptyNote(
-                            title: showDone ? "No tasks" : "Nothing open",
+                            title: hideFinished && !kept.isEmpty ? "Nothing open" : "No tasks",
                             detail: "Work that dispatch assigns shows up here. Tap + to add a note of your own."
                         )
                     }
@@ -88,7 +96,10 @@ struct TasksView: View {
                             .font(.footnote)
                             .foregroundColor(Brand.muted)
                     } else if showingCalendar && shownDays.isEmpty {
-                        EmptyNote(title: "No tasks this day", detail: "Nothing was assigned or added on this date.")
+                        EmptyNote(
+                            title: "No tasks this day",
+                            detail: hideFinished ? "Nothing open on this date. Tap the eye to show finished tasks." : "Nothing was assigned or added on this date."
+                        )
                     }
 
                     ForEach(shownDays, id: \.day) { group in

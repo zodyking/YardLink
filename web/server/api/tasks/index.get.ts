@@ -8,11 +8,11 @@ export default defineEventHandler(async (event) => {
   const db = useDb()
   const timezone = await companyTimezone(db, auth.companyId)
   const todayIso = calendarDateInZone(new Date(), timezone)
-  const sinceIso = addIsoDays(todayIso, -21)
+  const sinceIso = addIsoDays(todayIso, -90)
 
   return {
     todayIso,
     timezone,
-    tasks: await listDriverTasks(db, auth, { sinceIso, limit: 100 }),
+    tasks: await listDriverTasks(db, auth, { sinceIso, limit: 400 }),
   }
 })
