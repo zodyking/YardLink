@@ -1807,8 +1807,10 @@ async function previousPickupState(
 
   const previous = event?.payload?.previousState
   const previousStatus = event?.payload?.previousContainerStatus
+  // Never hand a container back to a driver claim that is itself leftover.
+  const held = previous === 'PICKUP_IN_PROGRESS' || previous === 'DRIVER_CUSTODY'
   return {
-    activePoolState: typeof previous === 'string' ? (previous as Container['activePoolState']) : 'INACTIVE',
+    activePoolState: typeof previous === 'string' && !held ? (previous as Container['activePoolState']) : 'INACTIVE',
     containerStatus: typeof previousStatus === 'string' ? (previousStatus as ContainerStatus) : 'AVAILABLE',
   }
 }

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Database, DbExecutor } from '../utils/db'
 import {
   chassis,
@@ -17,6 +17,7 @@ import {
   validateContainerNumber,
 } from '#shared/utils/iso6346'
 import { CONTAINER_TYPES, type ContainerType, type EquipmentType } from '#shared/utils/domain'
+import { containerHasDriverClaim } from '#shared/utils/driver-hold'
 import { containerStatusAtLocation } from '#shared/utils/service-life'
 import { LOADED_SEAL_REQUIRED, missingLoadedSeal, sealForLoad } from '#shared/utils/seal'
 
@@ -446,11 +447,41 @@ export async function moveContainerToLocation(
   if (!container || container.companyId !== auth.companyId || container.deletedAt) {
     throw createError({ statusCode: 404, statusMessage: 'Container not found.' })
   }
-  if (container.activePoolState === 'PICKUP_IN_PROGRESS' || container.activePoolState === 'DRIVER_CUSTODY') {
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'A driver currently holds this container. Finish or cancel that movement first.',
-    })
+  if (containerHasDriverClaim(container)) {
+    // A cancelled or deleted trip can leave its claim behind. Only a trip that
+    // is really still live should block the move; otherwise clear the claim.
+    const [live] = await db
+      .select({ id: trips.id })
+      .from(trips)
+      .where(and(
+        eq(trips.companyId, auth.companyId),
+        inArray(trips.status, ['PICKUP_IN_PROGRESS', 'IN_TRANSIT', 'DROPOFF_IN_PROGRESS']),
+        or(
+          eq(trips.containerId, container.id),
+          container.activeMovementId ? eq(trips.id, container.activeMovementId) : sql`false`,
+        ),
+      ))
+      .limit(1)
+    if (live) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'A driver currently holds this container. Finish or cancel that movement first.',
+      })
+    }
+    const parked = Boolean(container.currentLocationId)
+    await db
+      .update(containers)
+      .set({
+        currentDriverId: null,
+        activeMovementId: null,
+        activePoolState: parked ? 'AT_LOCATION' : 'EXCEPTION',
+        updatedAt: new Date(),
+        version: sql`${containers.version} + 1`,
+      })
+      .where(and(eq(containers.id, container.id), eq(containers.companyId, auth.companyId)))
+    container.currentDriverId = null
+    container.activeMovementId = null
+    container.activePoolState = parked ? 'AT_LOCATION' : 'EXCEPTION'
   }
   if (container.doNotMove) {
     throw createError({
