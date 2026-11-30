@@ -50,7 +50,9 @@ struct TasksView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // A plain stack: the lazy one could go blank when a finished task
+                // dropped out of the list, until the screen was reloaded.
+                VStack(alignment: .leading, spacing: 12) {
                     PageHeader("Tasks") {
                         Button {
                             showingCalendar.toggle()
