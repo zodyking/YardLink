@@ -342,10 +342,10 @@ export async function saveDesk(
     throw createError({ statusCode: 404, statusMessage: 'Driver not found.' })
   }
 
-  const cards = input.cards
+  const sent = input.cards
     .map(item => normalizeDispatchCard(item))
     .filter((card): card is DispatchCard => Boolean(card))
-    .filter(isDispatchCardComplete)
+  const cards = sent.filter(isDispatchCardComplete)
 
   if (input.action === 'submit' && !cards.length) {
     throw createError({ statusCode: 422, statusMessage: 'Add at least one task before sending it to the driver.' })
@@ -363,7 +363,9 @@ export async function saveDesk(
 
   const submittedBefore = existing.some(row => row.status !== 'DRAFT' && row.status !== 'DISMISSED')
   const nextStatus = input.action === 'draft' && !submittedBefore ? 'DRAFT' : 'OPEN'
-  const incomingIds = new Set(cards.map(card => card.id))
+  // A card still on the desk is never removed, even one the save skips for
+  // being blank; only cards the dispatcher took off the day are removed.
+  const incomingIds = new Set(sent.map(card => card.id))
   const now = new Date()
   let changed = false
 
