@@ -261,7 +261,7 @@ struct HomeView: View {
             HomeAction(symbol: "phone.fill", title: "Contacts", enabled: shown != nil) {
                 sheet = .contacts(origin: shown?.origin, destination: shown?.destination)
             }
-            // Nothing is swapped at a marine terminal; what matters there is
+            // Nothing is swapped at a terminal; what matters there is
             // what CSX shows for the box, so the same square checks it.
             if let containerId = terminalContainer(home) {
                 HomeAction(symbol: "magnifyingglass", title: "Check CSX", enabled: true) {
@@ -576,10 +576,10 @@ struct HomeView: View {
         return canSwap ? .swap(ofTripId: trip.id) : nil
     }
 
-    /// The live trip's box, when the trip is headed to a marine terminal.
+    /// The live trip's box, when the trip is headed to a terminal (port or rail).
     private func terminalContainer(_ home: HomePayload) -> String? {
         guard let active = home.active,
-              active.destination?.type == "MARINE_TERMINAL",
+              ["MARINE_TERMINAL", "RAIL_TERMINAL"].contains(active.destination?.type ?? ""),
               let containerId = active.container?.id
         else { return nil }
         return containerId
