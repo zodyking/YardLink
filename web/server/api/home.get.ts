@@ -71,14 +71,26 @@ async function bundleTrip(db: Db, trip: Trip) {
 
 type BundledTrip = Awaited<ReturnType<typeof bundleTrip>>
 
+/**
+ * The next step, one at a time: finish the pickup, set the drop-off, Start
+ * Trip (stamps leaving), Arrive (stamps reaching the drop-off), then Drop Off.
+ * `api` marks a step that is a single tap, posted without opening a screen.
+ */
 function tripPrimaryAction(bundle: BundledTrip) {
-  if (bundle.trip.status === 'PICKUP_IN_PROGRESS') {
-    return { label: 'Continue pickup', to: `/pickups/new?trip=${bundle.trip.id}` }
+  const trip = bundle.trip
+  if (trip.status === 'PICKUP_IN_PROGRESS') {
+    return { label: 'Continue pickup', to: `/pickups/new?trip=${trip.id}` }
   }
   if (!bundle.destination) {
-    return { label: 'Set drop-off', to: `/trips/${bundle.trip.id}/destination` }
+    return { label: 'Set drop-off', to: `/trips/${trip.id}/destination` }
   }
-  return { label: 'Arrive', to: `/trips/${bundle.trip.id}/dropoff` }
+  if (!trip.dispatchedAt && !trip.arrivedAt) {
+    return { label: 'Start Trip', to: `/trips/${trip.id}/dispatch`, api: `/api/trips/${trip.id}/dispatch` }
+  }
+  if (!trip.arrivedAt) {
+    return { label: 'Arrive', to: `/trips/${trip.id}/arrive`, api: `/api/trips/${trip.id}/arrive` }
+  }
+  return { label: trip.kind === 'BOBTAIL' ? 'Finish Trip' : 'Drop Off', to: `/trips/${trip.id}/dropoff` }
 }
 
 function withPrimaryAction(bundle: BundledTrip, extraLive: BundledTrip | null) {
@@ -118,7 +130,7 @@ export default defineEventHandler(async (event) => {
   ])
 
   const liveBundles = await Promise.all(liveTrips.map(trip => bundleTrip(db, trip)))
-  const emptyLive = liveBundles.find(item => !item.trip.isLoaded && item.trip.kind !== 'BARE_CHASSIS')
+  const emptyLive = liveBundles.find(item => !item.trip.isLoaded && item.trip.kind === 'CONTAINER')
   const primary = emptyLive ?? liveBundles[0] ?? null
   const partner = primary
     ? liveBundles.find(item => item.trip.id !== primary.trip.id) ?? null

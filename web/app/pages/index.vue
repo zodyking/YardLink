@@ -71,7 +71,7 @@ const loadTrip = computed(() => {
 })
 
 const emptyTrip = computed(() => {
-  if (active.value && !active.value.trip.isLoaded && active.value.trip.kind !== 'BARE_CHASSIS') return active.value
+  if (active.value && !active.value.trip.isLoaded && active.value.trip.kind === 'CONTAINER') return active.value
   if (swapPartner.value && !swapPartner.value.trip.isLoaded) return swapPartner.value
   return null
 })
@@ -147,6 +147,31 @@ const primaryAction = computed(() => {
   if (!active.value) return { label: 'New Pickup', to: '/pickups/new' }
   return active.value.primaryAction
 })
+
+/** Start Trip and Arrive post straight to the server instead of opening a page. */
+const primaryApi = computed((): string | null => {
+  const action = active.value?.primaryAction as { api?: string } | undefined
+  return action?.api ?? null
+})
+const stepping = ref(false)
+const stepError = ref('')
+
+/** Start Trip and Arrive are one tap each: stamp the time, then refresh. */
+async function runStep(api: string) {
+  if (stepping.value) return
+  stepping.value = true
+  stepError.value = ''
+  try {
+    await $fetch(api, { method: 'POST', body: { eventId: crypto.randomUUID() } })
+    await refresh()
+  }
+  catch (err) {
+    stepError.value = apiErrorMessage(err, 'Could not record that. Try again.')
+  }
+  finally {
+    stepping.value = false
+  }
+}
 
 async function confirmCancelTrip() {
   const target = inSwap.value
@@ -352,6 +377,14 @@ async function confirmCancelTrip() {
       </div>
 
       <div class="home-ctas">
+        <p
+          v-if="stepError"
+          class="banner err"
+          role="alert"
+        >
+          <span aria-hidden="true">✕</span>
+          <span>{{ stepError }}</span>
+        </p>
         <button
           v-if="canClearDashboard"
           type="button"
@@ -359,6 +392,15 @@ async function confirmCancelTrip() {
           @click="clearDashboard"
         >
           Clear Trip
+        </button>
+        <button
+          v-else-if="primaryApi"
+          type="button"
+          class="btn-primary-action home-cta"
+          :disabled="stepping"
+          @click="runStep(primaryApi)"
+        >
+          {{ stepping ? 'Saving…' : primaryAction.label }}
         </button>
         <NuxtLink
           v-else

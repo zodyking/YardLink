@@ -319,7 +319,7 @@ export const TRIP_STATUS_LABELS: Record<TripStatus, string> = {
   DRAFT: 'Draft',
   PICKUP_IN_PROGRESS: 'Pickup in progress',
   IN_TRANSIT: 'In transit',
-  DROPOFF_IN_PROGRESS: 'Drop-off in progress',
+  DROPOFF_IN_PROGRESS: 'Arrived',
   DROPPED_OFF: 'Dropped off',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',

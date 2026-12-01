@@ -154,9 +154,14 @@ struct HomePayload: Decodable {
         /// needs the real timestamp rather than just the field being present.
         let droppedOffAt: Date?
         let completedAt: Date?
+        /// Start Trip: when the driver left the pickup.
+        let dispatchedAt: Date?
+        /// Arrive: when the driver reached the drop-off.
+        let arrivedAt: Date?
 
         var isLive: Bool { ["PICKUP_IN_PROGRESS", "IN_TRANSIT", "DROPOFF_IN_PROGRESS"].contains(status) }
         var isBareChassis: Bool { kind == "BARE_CHASSIS" }
+        var isBobtail: Bool { kind == "BOBTAIL" }
     }
 
     struct Box: Decodable {
@@ -171,6 +176,8 @@ struct HomePayload: Decodable {
     struct NextStep: Decodable {
         let label: String?
         let to: String?
+        /// Set for a one-tap step (Start Trip, Arrive): post here, no screen.
+        let api: String?
     }
 
     struct Active: Decodable {

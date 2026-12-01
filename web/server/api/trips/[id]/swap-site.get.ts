@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
   const [trip] = await db.select().from(trips).where(eq(trips.id, id)).limit(1)
   assertTenant(auth, trip, 'Movement')
 
-  if (trip!.isLoaded || trip!.kind === 'BARE_CHASSIS') {
+  if (trip!.isLoaded || trip!.kind !== 'CONTAINER') {
     throw createError({ statusCode: 409, statusMessage: 'Swap is only available on an empty inbound.' })
   }
   if (!trip!.destinationLocationId) {

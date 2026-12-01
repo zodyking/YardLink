@@ -510,7 +510,7 @@ export const trips = pgTable('trips', {
   truckId: uuid('truck_id'),
   containerId: uuid('container_id').references(() => containers.id),
   chassisId: uuid('chassis_id'),
-  /** CONTAINER (box on a chassis or bobtail) or BARE_CHASSIS (chassis only). */
+  /** CONTAINER, BARE_CHASSIS (chassis only) or BOBTAIL (tractor only). */
   kind: text('kind').notNull().default('CONTAINER'),
 
   originLocationId: uuid('origin_location_id'),
@@ -527,6 +527,10 @@ export const trips = pgTable('trips', {
   appointmentAt: utc('appointment_at'),
   plannedDeliveryAt: utc('planned_delivery_at'),
   pickedUpAt: utc('picked_up_at'),
+  /** Start Trip: the driver left the pickup. */
+  dispatchedAt: utc('dispatched_at'),
+  /** Arrive: the driver reached the drop-off. */
+  arrivedAt: utc('arrived_at'),
   droppedOffAt: utc('dropped_off_at'),
   completedAt: utc('completed_at'),
   cancelledAt: utc('cancelled_at'),

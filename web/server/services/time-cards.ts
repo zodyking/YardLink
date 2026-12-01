@@ -235,6 +235,8 @@ async function loadDayTrips(
       customer: trips.customer,
       createdAt: trips.createdAt,
       pickedUpAt: trips.pickedUpAt,
+      dispatchedAt: trips.dispatchedAt,
+      arrivedAt: trips.arrivedAt,
       droppedOffAt: trips.droppedOffAt,
       originLocationId: trips.originLocationId,
       destinationLocationId: trips.destinationLocationId,
@@ -260,12 +262,13 @@ async function loadDayTrips(
         and(gte(trips.createdAt, new Date(start.getTime() - 36 * 3600 * 1000)), lte(trips.createdAt, new Date(end.getTime() + 12 * 3600 * 1000))),
         and(isNotNull(trips.pickedUpAt), gte(trips.pickedUpAt, start), lte(trips.pickedUpAt, end)),
         and(isNotNull(trips.droppedOffAt), gte(trips.droppedOffAt, start), lte(trips.droppedOffAt, end)),
+        and(isNotNull(trips.arrivedAt), gte(trips.arrivedAt, start), lte(trips.arrivedAt, end)),
       ),
     ))
 
   return rows
     .filter((row) => {
-      const stamps = [row.createdAt, row.pickedUpAt, row.droppedOffAt].filter(Boolean) as Date[]
+      const stamps = [row.createdAt, row.pickedUpAt, row.dispatchedAt, row.arrivedAt, row.droppedOffAt].filter(Boolean) as Date[]
       return stamps.some(stamp => calendarDateInZone(stamp, timeZone) === workDate)
     })
     .map(row => ({
@@ -275,6 +278,8 @@ async function loadDayTrips(
       customer: row.customer,
       createdAt: row.createdAt,
       pickedUpAt: row.pickedUpAt,
+      dispatchedAt: row.dispatchedAt,
+      arrivedAt: row.arrivedAt,
       droppedOffAt: row.droppedOffAt,
       originLocationId: row.originLocationId,
       destinationLocationId: row.destinationLocationId,

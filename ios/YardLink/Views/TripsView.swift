@@ -264,6 +264,7 @@ private struct TripRow: View {
     /// One scannable line instead of a row of unseparated words.
     private var facts: String {
         var items: [String] = []
+        if trip.kind == "BOBTAIL" { return "Bobtail · tractor only" }
         if !trip.isBareChassis { items.append((trip.isLoaded ?? false) ? "Loaded" : "Empty") }
         if let line = Words.line(trip.containerType) { items.append(line) }
         if let chassis = trip.chassisNumber, !chassis.isEmpty, !trip.isBareChassis { items.append("On \(chassis)") }
@@ -453,17 +454,22 @@ struct TripDetailView: View {
                 isLoaded: trip.isLoaded ?? false,
                 sealNumber: trip.sealNumber,
                 originName: detail.origin?.name,
-                destinationName: detail.destination?.name
+                destinationName: detail.destination?.name,
+                isBobtail: trip.isBobtail,
+                startedAt: trip.dispatchedAt,
+                arrivedAt: trip.arrivedAt
             ),
             onChangeDropoff: trip.isLive && trip.status != "PICKUP_IN_PROGRESS" ? { sheet = .destination } : nil,
             onEditSeal: sealEditable ? { sheet = .seal } : nil
         )
 
         let notes = trip.driverNotes ?? trip.notes
-        if trip.pickedUpAt != nil || trip.droppedOffAt != nil || notes?.isEmpty == false {
+        if trip.pickedUpAt != nil || trip.dispatchedAt != nil || trip.arrivedAt != nil || trip.droppedOffAt != nil || notes?.isEmpty == false {
             Card {
                 InfoRow(label: "Picked up", value: trip.pickedUpAt.map { Format.dateTime($0) })
-                InfoRow(label: "Dropped off", value: trip.droppedOffAt.map { Format.dateTime($0) })
+                InfoRow(label: "Started", value: trip.dispatchedAt.map { Format.dateTime($0) })
+                InfoRow(label: "Arrived", value: trip.arrivedAt.map { Format.dateTime($0) })
+                InfoRow(label: trip.isBobtail ? "Finished" : "Dropped off", value: trip.droppedOffAt.map { Format.dateTime($0) })
                 InfoRow(label: "Notes", value: notes)
             }
         }
@@ -481,9 +487,20 @@ struct TripDetailView: View {
                 Button("Continue Pickup") { resuming = true }
                     .buttonStyle(PrimaryButtonStyle())
             } else if detail.destination?.id != nil {
-                Button("Arrive") { sheet = .arrive }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(working)
+                switch trip.clockStep {
+                case .start:
+                    Button(working ? "Saving…" : "Start Trip") { Task { await step(.start) } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(working)
+                case .arrive:
+                    Button(working ? "Saving…" : "Arrive") { Task { await step(.arrive) } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(working)
+                case .dropOff:
+                    Button(trip.isBobtail ? "Finish Trip" : "Drop Off") { sheet = .arrive }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(working)
+                }
             } else {
                 Button("Set Drop-off") { sheet = .destination }
                     .buttonStyle(PrimaryButtonStyle())
@@ -604,6 +621,27 @@ struct TripDetailView: View {
         let eventId: String
     }
 
+    private struct StepBody: Encodable {
+        let eventId: String
+        let gps: GpsFix?
+    }
+
+    /// Start Trip or Arrive: stamp the time now.
+    private func step(_ step: TripClockStep) async {
+        guard let api = model.api, !working else { return }
+        working = true
+        defer { working = false }
+        do {
+            let _: OkResult = try await api.post("/api/trips/\(tripId)/\(step.path)", body: StepBody(
+                eventId: UUID().uuidString.lowercased(),
+                gps: await LocationFix.shared.current()
+            ))
+            changed()
+        } catch {
+            errorMessage = model.handle(error)
+        }
+    }
+
     private func cancelTrip() async {
         guard let api = model.api else { return }
         working = true
@@ -649,9 +687,9 @@ struct TripDetailView: View {
     }
 }
 
-/// Arrive at the drop-off. The server decides what the arrival does to the
-/// container, chassis and duty cycle; this screen only asks the one question
-/// the driver has to answer and sends it.
+/// Drop off at the drop-off (or finish a bobtail). The server decides what
+/// that does to the container, chassis and duty cycle; this screen only asks
+/// the one question the driver has to answer and sends it.
 struct ArriveView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -674,7 +712,10 @@ struct ArriveView: View {
         detail.destination?.id != nil && !submitting && (!hasChassis || retainChassis != nil)
     }
 
+    private var isBobtail: Bool { detail.trip.isBobtail }
+
     private var placeSentence: String {
+        if isBobtail { return "The bobtail ends here." }
         if isBare { return "This trip ends here." }
         if detail.trip.swapPairTripId != nil && !(detail.trip.isLoaded ?? false) {
             return "This finishes the empty at the customer. The load stays on Home."
@@ -694,7 +735,7 @@ struct ArriveView: View {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
                     Card {
-                        Text("Arriving at")
+                        Text(isBobtail ? "Finishing at" : "Dropping off at")
                             .font(.footnote)
                             .foregroundColor(Brand.muted)
                         Text(detail.destination?.name ?? "No drop-off set")
@@ -733,14 +774,14 @@ struct ArriveView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Brand.line))
 
-                    Button(submitting ? "Recording…" : "Arrive") { Task { await arrive() } }
+                    Button(submitting ? "Recording…" : (isBobtail ? "Finish Trip" : "Drop Off")) { Task { await arrive() } }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(!canArrive)
                 }
                 .padding(16)
             }
             .screenBackground()
-            .navigationTitle("Arrive")
+            .navigationTitle(isBobtail ? "Finish Trip" : "Drop Off")
             .navigationBarTitleDisplayMode(.inline)
             .lightBar()
             .toolbar {

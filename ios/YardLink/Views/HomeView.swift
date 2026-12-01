@@ -18,6 +18,8 @@ struct HomeView: View {
     @State private var sheet: HomeSheet?
     @State private var confirmingCancel = false
     @State private var cancelling = false
+    /// Start Trip or Arrive is being sent.
+    @State private var stepping = false
     @ObservedObject private var push = PushCenter.shared
     @ObservedObject private var arrivals = ArrivalWatch.shared
     @ObservedObject private var rootTap = TabRootTap.shared
@@ -61,6 +63,8 @@ struct HomeView: View {
         case update(trip: TripUpdateFields, dropped: TripUpdateFields?)
         case contacts(origin: NamedPlace?, destination: NamedPlace?)
         case documents
+        case shipcsx(containerId: String)
+        case bobtail
 
         var id: String {
             switch self {
@@ -72,6 +76,8 @@ struct HomeView: View {
             case .update(let trip, _): return "update-\(trip.tripId)"
             case .contacts: return "contacts"
             case .documents: return "documents"
+            case .shipcsx(let containerId): return "shipcsx-\(containerId)"
+            case .bobtail: return "bobtail"
             }
         }
     }
@@ -82,6 +88,9 @@ struct HomeView: View {
         case newPickup
         case continuePickup(tripId: String)
         case setDropoff(HomePayload.Active)
+        /// Start Trip or Arrive: one tap that stamps the time.
+        case step(api: String)
+        /// Drop Off: the screen that leaves the equipment.
         case arrive(tripId: String)
     }
 
@@ -200,7 +209,7 @@ struct HomeView: View {
                     Text("No active trip")
                         .font(.system(size: 24, weight: .bold, design: .monospaced))
                         .foregroundColor(Brand.navy)
-                    Text("Start a pickup to put a container on this card.")
+                    Text("Start a pickup to put a container on this card, or a bobtail to run the tractor alone.")
                         .font(.subheadline)
                         .foregroundColor(Brand.muted)
                         .multilineTextAlignment(.center)
@@ -227,7 +236,10 @@ struct HomeView: View {
                 isLoaded: trip.isLoaded ?? false,
                 sealNumber: trip.sealNumber,
                 originName: active.origin?.name,
-                destinationName: active.destination?.name
+                destinationName: active.destination?.name,
+                isBobtail: trip.isBobtail,
+                startedAt: trip.dispatchedAt,
+                arrivedAt: trip.arrivedAt
             ),
             onChangeDropoff: canChangeDropoff
                 ? { sheet = .destination(tripId: trip.id, currentId: active.destination?.id, originId: active.origin?.id) }
@@ -251,15 +263,23 @@ struct HomeView: View {
             HomeAction(symbol: "phone.fill", title: "Contacts", enabled: shown != nil) {
                 sheet = .contacts(origin: shown?.origin, destination: shown?.destination)
             }
-            HomeAction(symbol: "arrow.left.arrow.right", title: "Swap", enabled: swap != nil) {
-                guard let swap else { return }
-                // Resuming one already in progress needs no fresh say-so;
-                // only pairing a brand new load asks first, since tapping
-                // this used to be the only "determination" a swap ever got.
-                if case .swap = swap {
-                    pendingSwap = swap
-                } else {
-                    pickup = PickupLaunch(mode: swap)
+            // Nothing is swapped at a marine terminal; what matters there is
+            // what CSX shows for the box, so the same square checks it.
+            if let containerId = terminalContainer(home) {
+                HomeAction(symbol: "magnifyingglass", title: "Check CSX", enabled: true) {
+                    sheet = .shipcsx(containerId: containerId)
+                }
+            } else {
+                HomeAction(symbol: "arrow.left.arrow.right", title: "Swap", enabled: swap != nil) {
+                    guard let swap else { return }
+                    // Resuming one already in progress needs no fresh say-so;
+                    // only pairing a brand new load asks first, since tapping
+                    // this used to be the only "determination" a swap ever got.
+                    if case .swap = swap {
+                        pendingSwap = swap
+                    } else {
+                        pickup = PickupLaunch(mode: swap)
+                    }
                 }
             }
         }
@@ -269,8 +289,14 @@ struct HomeView: View {
     private func callsToAction(_ home: HomePayload) -> some View {
         VStack(spacing: 10) {
             let main = mainButton(home)
-            Button(main.label) { main.act() }
+            Button(stepping ? "Saving…" : main.label) { main.act() }
                 .buttonStyle(PrimaryButtonStyle())
+                .disabled(stepping)
+
+            if displayTrip(home) == nil {
+                Button("Start Bobtail") { sheet = .bobtail }
+                    .buttonStyle(DarkButtonStyle())
+            }
 
             if let active = home.active, canAttachContainer(home), arrivedTripId != active.trip.id {
                 Button("Add Container to Chassis") {
@@ -476,6 +502,10 @@ struct HomeView: View {
                 ContactsSheet(origin: origin, destination: destination)
             case .documents:
                 DriverDocumentsSheet()
+            case .shipcsx(let containerId):
+                ShipcsxCheckView(containerId: containerId)
+            case .bobtail:
+                BobtailSheet()
             }
         }
         .sheetChrome()
@@ -521,7 +551,7 @@ struct HomeView: View {
     }
 
     private func emptyTrip(_ home: HomePayload) -> HomePayload.Active? {
-        if let active = home.active, !(active.trip.isLoaded ?? false), !active.trip.isBareChassis { return active }
+        if let active = home.active, !(active.trip.isLoaded ?? false), !active.trip.isBareChassis, !active.trip.isBobtail { return active }
         if let partner = home.swapPartner, !(partner.trip.isLoaded ?? false) { return partner }
         return nil
     }
@@ -548,10 +578,20 @@ struct HomeView: View {
         }
         let canSwap = trip.swapPairTripId == nil
             && !trip.isBareChassis
+            && !trip.isBobtail
             && !(trip.isLoaded ?? false)
             && active.destination?.type == "CUSTOMER"
             && (trip.status == "IN_TRANSIT" || trip.status == "DROPOFF_IN_PROGRESS")
         return canSwap ? .swap(ofTripId: trip.id) : nil
+    }
+
+    /// The live trip's box, when the trip is headed to a marine terminal.
+    private func terminalContainer(_ home: HomePayload) -> String? {
+        guard let active = home.active,
+              active.destination?.type == "MARINE_TERMINAL",
+              let containerId = active.container?.id
+        else { return nil }
+        return containerId
     }
 
     private func canAttachContainer(_ home: HomePayload) -> Bool {
@@ -564,6 +604,7 @@ struct HomeView: View {
     private func nextStep(_ home: HomePayload) -> (label: String, action: NextAction) {
         guard let active = home.active else { return ("New Pickup", .newPickup) }
         let label = active.primaryAction?.label ?? "Open Trip"
+        if let api = active.primaryAction?.api, !api.isEmpty { return (label, .step(api: api)) }
         let target = URLComponents(string: active.primaryAction?.to ?? "")
         let parts = (target?.path ?? "").split(separator: "/").map(String.init)
 
@@ -578,7 +619,13 @@ struct HomeView: View {
         // An address this version does not know: fall back on the trip's own state.
         if active.trip.status == "PICKUP_IN_PROGRESS" { return ("Continue Pickup", .continuePickup(tripId: active.trip.id)) }
         if active.destination?.id == nil { return ("Set Drop-off", .setDropoff(active)) }
-        return ("Arrive", .arrive(tripId: active.trip.id))
+        if active.trip.dispatchedAt == nil && active.trip.arrivedAt == nil {
+            return ("Start Trip", .step(api: "/api/trips/\(active.trip.id)/dispatch"))
+        }
+        if active.trip.arrivedAt == nil {
+            return ("Arrive", .step(api: "/api/trips/\(active.trip.id)/arrive"))
+        }
+        return ("Drop Off", .arrive(tripId: active.trip.id))
     }
 
     private func perform(_ action: NextAction) {
@@ -589,6 +636,8 @@ struct HomeView: View {
             pickup = PickupLaunch(mode: .resume(tripId: tripId))
         case .setDropoff(let active):
             sheet = .destination(tripId: active.trip.id, currentId: active.destination?.id, originId: active.origin?.id)
+        case .step(let api):
+            Task { await runStep(api) }
         case .arrive(let tripId):
             sheet = .arrive(tripId: tripId)
         }
@@ -598,6 +647,9 @@ struct HomeView: View {
         guard let home else { return "" }
         if home.active != nil && home.swapPartner != nil {
             return "Cancel the swap pickup? The empty inbound stays active."
+        }
+        if home.active?.trip.isBobtail == true {
+            return "Cancel this bobtail? You will go back to no active trip."
         }
         if home.active?.container?.number == nil {
             return "Cancel this trip? You will go back to no active trip. The chassis returns to available."
@@ -637,7 +689,7 @@ struct HomeView: View {
             Text("Arrived at \(question.locationName)?")
                 .font(.headline)
                 .foregroundColor(Brand.navy)
-            Text("Yard Link records the arrival on its own shortly, stamped when you pulled in.")
+            Text("Yes records your arrival at the time you pulled in. Otherwise tap Arrive when you are there.")
                 .font(.footnote)
                 .foregroundColor(Brand.muted)
             HStack(spacing: 12) {
@@ -658,6 +710,27 @@ struct HomeView: View {
     private func reloadAfterSheet() async {
         await load()
         await model.refreshUnread()
+    }
+
+    private struct StepPayload: Encodable {
+        let eventId: String
+        let gps: GpsFix?
+    }
+
+    /// Start Trip or Arrive: stamp the time now, then show the next step.
+    private func runStep(_ path: String) async {
+        guard let api = model.api, !stepping else { return }
+        stepping = true
+        defer { stepping = false }
+        do {
+            let _: OkResult = try await api.post(path, body: StepPayload(
+                eventId: UUID().uuidString.lowercased(),
+                gps: await LocationFix.shared.current()
+            ))
+            await load()
+        } catch {
+            errorMessage = model.handle(error)
+        }
     }
 
     private struct CancelPayload: Encodable {

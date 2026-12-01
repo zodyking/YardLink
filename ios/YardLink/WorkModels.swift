@@ -189,10 +189,36 @@ struct TripRecord: Decodable, Hashable {
     let swapPairTripId: String?
     let createdAt: Date?
     let pickedUpAt: Date?
+    /// Start Trip: when the driver left the pickup.
+    let dispatchedAt: Date?
+    /// Arrive: when the driver reached the drop-off.
+    let arrivedAt: Date?
     let droppedOffAt: Date?
 
     var isLive: Bool { ["PICKUP_IN_PROGRESS", "IN_TRANSIT", "DROPOFF_IN_PROGRESS"].contains(status) }
     var isBareChassis: Bool { kind == "BARE_CHASSIS" }
+    var isBobtail: Bool { kind == "BOBTAIL" }
+
+    /// The next step on a live trip that has its drop-off set, the same as
+    /// Home: Start Trip, then Arrive, then Drop Off.
+    var clockStep: TripClockStep {
+        if dispatchedAt == nil && arrivedAt == nil { return .start }
+        if arrivedAt == nil { return .arrive }
+        return .dropOff
+    }
+}
+
+/// The steps the driver stamps by hand once the equipment is on the truck.
+enum TripClockStep {
+    case start, arrive, dropOff
+
+    var path: String {
+        switch self {
+        case .start: return "dispatch"
+        case .arrive: return "arrive"
+        case .dropOff: return "dropoff"
+        }
+    }
 }
 
 struct TripContainer: Decodable, Hashable {
@@ -688,7 +714,7 @@ enum Words {
         case "DRAFT": return "Draft"
         case "PICKUP_IN_PROGRESS": return "Pickup in progress"
         case "IN_TRANSIT": return "In transit"
-        case "DROPOFF_IN_PROGRESS": return "Drop-off in progress"
+        case "DROPOFF_IN_PROGRESS": return "Arrived"
         case "DROPPED_OFF": return "Dropped off"
         case "COMPLETED": return "Completed"
         case "CANCELLED": return "Cancelled"

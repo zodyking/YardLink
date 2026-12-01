@@ -48,7 +48,14 @@ export default defineEventHandler(async (event) => {
 
   const [updated] = await db
     .update(trips)
-    .set({ destinationLocationId: location.id, updatedAt: new Date() })
+    .set({
+      destinationLocationId: location.id,
+      // Arriving somewhere else does not count for the new drop-off.
+      ...(trip!.arrivedAt && trip!.destinationLocationId !== location.id
+        ? { arrivedAt: null, status: 'IN_TRANSIT' as const }
+        : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(trips.id, tripId))
     .returning()
 

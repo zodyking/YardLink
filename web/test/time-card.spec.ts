@@ -43,6 +43,57 @@ describe('onDutyHoursLabel', () => {
 })
 
 describe('stopsFromTrips', () => {
+  it('takes leaving and arriving from Start Trip and Arrive', () => {
+    const stops = stopsFromTrips([{
+      id: 't',
+      kind: 'CONTAINER',
+      isLoaded: true,
+      containerNumber: 'BSIU9761081',
+      originName: 'Queens Yard',
+      destinationName: 'Whisky',
+      originLocationId: 'q',
+      destinationLocationId: 'w',
+      createdAt: '2026-10-28T12:00:00Z',
+      pickedUpAt: '2026-10-28T12:10:00Z',
+      dispatchedAt: '2026-10-28T12:30:00Z',
+      arrivedAt: '2026-10-28T13:15:00Z',
+    }], ZONE)
+    expect(stops.map(stop => [stop.timeIn, stop.timeOut])).toEqual([['08:00', '08:30'], ['09:15', '']])
+  })
+
+  it('never lets GPS move a time stamped with a button', () => {
+    const stops = stopsFromTrips([{
+      id: 't',
+      kind: 'CONTAINER',
+      originName: 'Queens Yard',
+      destinationName: 'Whisky',
+      originLocationId: 'q',
+      destinationLocationId: 'w',
+      createdAt: '2026-10-28T12:00:00Z',
+      dispatchedAt: '2026-10-28T12:30:00Z',
+      arrivedAt: '2026-10-28T13:15:00Z',
+      droppedOffAt: '2026-10-28T13:40:00Z',
+    }], ZONE)
+    const aligned = alignTripStopsToGps(stops, [
+      { key: 'g1', timeIn: '07:50', timeOut: '08:45', location: 'Queens Yard', activity: 'On site', source: 'GPS', locationId: 'q' },
+      { key: 'g2', timeIn: '09:05', timeOut: '10:00', location: 'Whisky', activity: 'On site', source: 'GPS', locationId: 'w' },
+    ])
+    expect(aligned.map(stop => [stop.timeIn, stop.timeOut])).toEqual([['07:50', '08:30'], ['09:15', '10:00']])
+  })
+
+  it('writes a bobtail as out and in', () => {
+    const stops = stopsFromTrips([{
+      id: 'b',
+      kind: 'BOBTAIL',
+      originName: 'Queens Yard',
+      destinationName: 'APM Terminals',
+      createdAt: '2026-10-28T12:00:00Z',
+      dispatchedAt: '2026-10-28T12:00:00Z',
+      arrivedAt: '2026-10-28T12:50:00Z',
+    }], ZONE)
+    expect(stops.map(stop => stop.activity)).toEqual(['Bobtail out', 'Bobtail in'])
+  })
+
   it('writes pickup and drop-off rows from a live movement', () => {
     const stops = stopsFromTrips([
       {

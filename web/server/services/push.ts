@@ -150,13 +150,12 @@ export async function pushMessage(db: DbExecutor, input: {
 
 /**
  * The phone crossed into a site's circle. The driver is asked, with the two
- * answers on the notification itself, and told when it will settle itself.
+ * answers on the notification itself.
  */
 export async function pushArrivalQuestion(db: DbExecutor, input: {
   driverId: string
   arrivalId: string
   locationName: string
-  waitMinutes: number
 }): Promise<void> {
   const [driver] = await db
     .select({ userId: drivers.userId })
@@ -166,7 +165,7 @@ export async function pushArrivalQuestion(db: DbExecutor, input: {
   if (!driver) return
   await push(db, 'arrival', [driver.userId], {
     title: `Arrived at ${input.locationName}?`,
-    body: `Yard Link will record the arrival in ${input.waitMinutes} minutes unless you say otherwise.`,
+    body: 'Tap Yes to record your arrival, or tap Arrive in Yard Link when you are there.',
     threadId: `arrival-${input.arrivalId}`,
     category: 'YARDLINK_ARRIVAL',
     data: { screen: 'arrival', arrivalId: input.arrivalId, locationName: input.locationName },

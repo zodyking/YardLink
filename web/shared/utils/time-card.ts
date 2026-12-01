@@ -39,6 +39,11 @@ export type TimeCardStop = {
   /** The trip's customer, mirrored on both its pickup and drop-off stop. */
   customer?: string | null
   corrected?: boolean
+  /**
+   * Which ends were stamped by the driver's own buttons (Start Trip, Arrive).
+   * GPS never moves those. Worked out fresh each sync; not saved.
+   */
+  clocked?: { in?: boolean, out?: boolean }
 }
 
 export const TIME_CARD_SITE_EVENTS = ['ENTER', 'EXIT'] as const
@@ -94,6 +99,10 @@ export type TimeCardTripInput = {
   destinationLocationId?: string | null
   createdAt: Date | string
   pickedUpAt?: Date | string | null
+  /** Start Trip: left the pickup. */
+  dispatchedAt?: Date | string | null
+  /** Arrive: reached the drop-off. */
+  arrivedAt?: Date | string | null
   droppedOffAt?: Date | string | null
 }
 
@@ -170,11 +179,13 @@ export function formatTimeCardLocation(
 }
 
 function equipmentLabel(trip: TimeCardTripInput): string {
+  if (trip.kind === 'BOBTAIL') return 'tractor'
   if (trip.kind === 'BARE_CHASSIS') return trip.chassisNumber?.trim() || 'chassis'
   return trip.containerNumber?.trim() || 'container'
 }
 
 function loadWord(trip: TimeCardTripInput): string {
+  if (trip.kind === 'BOBTAIL') return 'Bobtail'
   if (trip.kind === 'BARE_CHASSIS') return 'Chassis'
   return trip.isLoaded ? 'Loaded' : 'Empty'
 }
@@ -194,35 +205,46 @@ export function stopsFromTrips(trips: readonly TimeCardTripInput[], timeZone: st
   for (const trip of trips) {
     const mark = equipmentLabel(trip)
     const load = loadWord(trip)
+    const bobtail = trip.kind === 'BOBTAIL'
     const origin = formatTimeCardLocation(trip.originName, trip.originCity, trip.originState)
     const created = asDate(trip.createdAt)
     const picked = asDate(trip.pickedUpAt)
-    if (origin && created) {
+    const dispatched = asDate(trip.dispatchedAt)
+    // In: when the pickup began. Out: Start Trip, else the pickup itself.
+    // A bobtail has nothing to pick up; it starts by leaving.
+    const pickupIn = bobtail ? (dispatched ?? created) : created
+    const pickupOut = dispatched ?? picked
+    if (origin && pickupIn) {
       stops.push({
         key: `TRIP:${trip.id}:PICKUP`,
-        timeIn: formatTimeCardClock(created, timeZone),
-        timeOut: picked ? formatTimeCardClock(picked, timeZone) : '',
+        timeIn: formatTimeCardClock(pickupIn, timeZone),
+        timeOut: pickupOut ? formatTimeCardClock(pickupOut, timeZone) : '',
         location: origin,
-        activity: `Pickup ${mark} · ${load}`,
+        activity: bobtail ? 'Bobtail out' : `Pickup ${mark} · ${load}`,
         source: 'TRIP',
         tripId: trip.id,
         locationId: trip.originLocationId ?? null,
         customer: trip.customer ?? null,
+        ...(dispatched ? { clocked: { in: bobtail, out: true } } : {}),
       })
     }
+    // In: Arrive, else the drop-off. Out: the drop-off.
+    const arrived = asDate(trip.arrivedAt)
     const dropped = asDate(trip.droppedOffAt)
+    const dropIn = arrived ?? dropped
     const dest = formatTimeCardLocation(trip.destinationName, trip.destinationCity, trip.destinationState)
-    if (dropped && dest) {
+    if (dropIn && dest) {
       stops.push({
         key: `TRIP:${trip.id}:DROPOFF`,
-        timeIn: formatTimeCardClock(dropped, timeZone),
-        timeOut: formatTimeCardClock(dropped, timeZone),
+        timeIn: formatTimeCardClock(dropIn, timeZone),
+        timeOut: dropped ? formatTimeCardClock(dropped, timeZone) : '',
         location: dest,
-        activity: `Drop-off ${mark} · ${load}`,
+        activity: bobtail ? 'Bobtail in' : `Drop-off ${mark} · ${load}`,
         source: 'TRIP',
         tripId: trip.id,
         locationId: trip.destinationLocationId ?? null,
         customer: trip.customer ?? null,
+        ...(arrived ? { clocked: { in: true } } : {}),
       })
     }
   }
@@ -318,8 +340,9 @@ export function alignTripStopsToGps(
     const first = during[0]
     const last = during[during.length - 1]
     if (!first || !last) continue
-    if (visit.timeIn) first.timeIn = visit.timeIn
-    last.timeOut = visit.timeOut
+    // A time the driver stamped with a button stands; GPS only fills the rest.
+    if (visit.timeIn && !first.clocked?.in) first.timeIn = visit.timeIn
+    if (!last.clocked?.out) last.timeOut = visit.timeOut
   }
   return aligned
 }

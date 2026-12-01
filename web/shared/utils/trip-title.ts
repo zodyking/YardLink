@@ -27,6 +27,7 @@ export function tripEquipmentTitle(input: TripEquipmentTitleInput): string {
   const reference = trimmed(input.reference)
   const formattedChassis = chassis ? (formatChassisNumber(chassis) || chassis) : ''
 
+  if (input.kind === 'BOBTAIL') return 'Bobtail'
   if (isBareChassisTrip(input)) {
     return formattedChassis || reference || 'Chassis'
   }

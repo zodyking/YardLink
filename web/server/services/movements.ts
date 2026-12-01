@@ -310,7 +310,7 @@ export async function startPickup(
   })
 }
 
-async function assertNoLiveDriverTrip(
+export async function assertNoLiveDriverTrip(
   tx: DbExecutor,
   auth: AuthContext & { driverId: string },
 ) {
@@ -1148,7 +1148,7 @@ async function completeBareChassisDropoff(
     chassisId: trip.chassisId,
     gps: input.gps,
     payload: {
-      kind: 'BARE_CHASSIS',
+      kind: trip.kind === 'BOBTAIL' ? 'BOBTAIL' : 'BARE_CHASSIS',
       retainChassis: input.retainChassis,
       locationType: destination.type,
       isFinalRelease,
@@ -1769,7 +1769,7 @@ async function loadSwapSourceTrip(
   return source
 }
 
-async function loadOwnedTrip(
+export async function loadOwnedTrip(
   tx: DbExecutor,
   auth: AuthContext & { driverId: string },
   tripId: string,

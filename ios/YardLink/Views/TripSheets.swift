@@ -1041,3 +1041,98 @@ struct DriverDocumentsSheet: View {
         loading = false
     }
 }
+
+// MARK: - Bobtail
+
+/// Start a bobtail: the tractor alone, leaving now. Starting it stamps the
+/// time out, the same as Start Trip; Arrive and Finish Trip follow on Home.
+struct BobtailSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var from: LocationListItem?
+    @State private var to: LocationListItem?
+    @State private var picking: End?
+    @State private var saving = false
+    @State private var errorMessage: String?
+    /// Kept for the life of the screen so a retry is not recorded twice.
+    @State private var eventId = UUID().uuidString.lowercased()
+
+    private enum End: String, Identifiable {
+        case from, to
+        var id: String { rawValue }
+    }
+
+    private struct Payload: Encodable {
+        let eventId: String
+        let originLocationId: String
+        let destinationLocationId: String?
+        let gps: GpsFix?
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let errorMessage { ErrorBanner(message: errorMessage) }
+                    Text("Running the tractor with no container or chassis. Starting it records the time you leave.")
+                        .font(.footnote)
+                        .foregroundColor(Brand.muted)
+                    OptionRow(
+                        symbol: Words.locationSymbol(from?.type),
+                        title: from?.name ?? "Leaving from",
+                        detail: from?.addressLine ?? "Choose where you are now",
+                        selected: from != nil
+                    ) { picking = .from }
+                    OptionRow(
+                        symbol: Words.locationSymbol(to?.type),
+                        title: to?.name ?? "Going to",
+                        detail: to?.addressLine ?? "Optional. You can set it later.",
+                        selected: to != nil
+                    ) { picking = .to }
+                    Button(saving ? "Starting…" : "Start Bobtail") { Task { await start() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(saving || from == nil)
+                }
+                .padding(16)
+            }
+            .screenBackground()
+            .navigationTitle("Bobtail")
+            .navigationBarTitleDisplayMode(.inline)
+            .lightBar()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .sheet(item: $picking) { end in
+                LocationPickerSheet(
+                    title: end == .from ? "Leaving From" : "Going To",
+                    selectedId: end == .from ? from?.id : to?.id,
+                    excludeId: end == .from ? to?.id : from?.id
+                ) { location, _ in
+                    if end == .from { from = location } else { to = location }
+                }
+                .sheetChrome()
+            }
+        }
+    }
+
+    private func start() async {
+        guard let api = model.api, let from else { return }
+        saving = true
+        errorMessage = nil
+        defer { saving = false }
+        do {
+            let _: OkResult = try await api.post("/api/trips/bobtail", body: Payload(
+                eventId: eventId,
+                originLocationId: from.id,
+                destinationLocationId: to?.id,
+                gps: await LocationFix.shared.current()
+            ))
+            dismiss()
+        } catch {
+            errorMessage = model.handle(error)
+        }
+    }
+}

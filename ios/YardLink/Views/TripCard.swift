@@ -14,6 +14,11 @@ struct TripCard: View {
         var sealNumber: String?
         var originName: String?
         var destinationName: String?
+        /// A tractor-only trip: no box, no chassis.
+        var isBobtail = false
+        /// Start Trip and Arrive, once stamped.
+        var startedAt: Date?
+        var arrivedAt: Date?
     }
 
     let content: Content
@@ -23,6 +28,7 @@ struct TripCard: View {
     var onEditSeal: (() -> Void)?
 
     private var headline: String {
+        if content.isBobtail { return "Bobtail" }
         if content.isBareChassis { return content.chassisNumber ?? "Chassis" }
         let formatted = Marking.formatContainer(content.containerNumber)
         return formatted.isEmpty ? (content.containerNumber ?? "Trip") : formatted
@@ -33,11 +39,34 @@ struct TripCard: View {
         return status
     }
 
+    /// On the truck but Start Trip not tapped yet: the trip has not left.
+    private var statusText: String? {
+        guard let liveStatus else { return nil }
+        if liveStatus == "IN_TRANSIT", content.startedAt == nil, content.arrivedAt == nil { return "Ready to start" }
+        return Words.tripStatus(liveStatus)
+    }
+
+    /// "Started 8:30 AM · Arrived 9:15 AM", once either is stamped.
+    private var clockLine: String? {
+        let parts = [
+            content.startedAt.map { "Started \(Self.clock.string(from: $0))" },
+            content.arrivedAt.map { "Arrived \(Self.clock.string(from: $0))" },
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
-                if let liveStatus {
-                    StatusPill(text: Words.tripStatus(liveStatus), color: tripStatusColor(liveStatus))
+                if let liveStatus, let statusText {
+                    StatusPill(text: statusText, color: tripStatusColor(liveStatus))
                 }
 
                 Text(headline)
@@ -47,24 +76,37 @@ struct TripCard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel(content.isBareChassis ? "Chassis \(headline)" : "Container \(headline)")
+                    .accessibilityLabel(content.isBobtail ? "Bobtail" : content.isBareChassis ? "Chassis \(headline)" : "Container \(headline)")
                     .copyable(
                         headline,
                         label: content.isBareChassis ? "Chassis" : "Container",
                         kind: content.isBareChassis ? .chassis : .container
                     )
 
-                Divider()
-
-                HStack(alignment: .top, spacing: 8) {
-                    FactCell(label: "Length", value: content.isBareChassis ? "—" : (Words.size(content.equipmentType) ?? "—"))
-                    FactCell(label: "Chassis", value: content.chassisNumber ?? "None", mono: content.chassisNumber != nil, copyKind: .chassis)
-                    sealCell
+                if let clockLine {
+                    Text(clockLine)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Brand.muted)
                 }
 
-                HStack(alignment: .top, spacing: 8) {
-                    FactCell(label: "Type", value: content.isBareChassis ? "Bare chassis" : (Words.line(content.containerType) ?? "—"))
-                    FactCell(label: "Load", value: !content.isBareChassis && content.isLoaded ? "Loaded" : "Empty", alignment: .trailing)
+                Divider()
+
+                if content.isBobtail {
+                    Text("Tractor only. No container or chassis.")
+                        .font(.subheadline)
+                        .foregroundColor(Brand.muted)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        FactCell(label: "Length", value: content.isBareChassis ? "—" : (Words.size(content.equipmentType) ?? "—"))
+                        FactCell(label: "Chassis", value: content.chassisNumber ?? "None", mono: content.chassisNumber != nil, copyKind: .chassis)
+                        sealCell
+                    }
+
+                    HStack(alignment: .top, spacing: 8) {
+                        FactCell(label: "Type", value: content.isBareChassis ? "Bare chassis" : (Words.line(content.containerType) ?? "—"))
+                        FactCell(label: "Load", value: !content.isBareChassis && content.isLoaded ? "Loaded" : "Empty", alignment: .trailing)
+                    }
                 }
             }
             .padding(16)

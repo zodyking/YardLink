@@ -8,13 +8,12 @@ import { pushArrivalQuestion } from './push'
 import { parseCoord, withinRadius } from '#shared/utils/geo'
 
 /**
- * Arrivals that answer themselves.
+ * Asking about an arrival.
  *
- * A phone crossing into a site's circle tells the server at once. The driver
- * is asked whether they have arrived; if nobody answers within the wait, the
- * arrival is recorded anyway — stamped at the moment of the crossing, never at
- * the moment the sweep happened to run. The server holds the timer, so it
- * still fires when the phone is asleep or the app was killed.
+ * A phone crossing into a site's circle tells the server at once, and the
+ * driver is asked whether they have arrived. Yes records the arrival, stamped
+ * at the moment of the crossing. A question nobody answers within the wait
+ * simply closes: the driver taps Arrive themselves.
  */
 export const ARRIVAL_WAIT_MINUTES = 10
 
@@ -37,6 +36,7 @@ async function liveTrip(db: DbExecutor, auth: AuthContext & { driverId: string }
       destinationLocationId: trips.destinationLocationId,
       originLocationId: trips.originLocationId,
       status: trips.status,
+      arrivedAt: trips.arrivedAt,
     })
     .from(trips)
     .where(and(
@@ -87,7 +87,8 @@ export async function openArrival(
   fix: ArrivalFix,
 ): Promise<{ arrival: OpenArrival, locationName: string } | null> {
   const trip = await liveTrip(db, auth)
-  if (!trip) return null
+  // Nothing to ask once the driver has tapped Arrive.
+  if (!trip || trip.arrivedAt) return null
 
   const site = await siteForFix(db, auth.companyId, fix, trip.destinationLocationId)
   if (!site) return null
@@ -120,7 +121,6 @@ export async function openArrival(
     driverId: auth.driverId,
     arrivalId: row.id,
     locationName: site.name,
-    waitMinutes: ARRIVAL_WAIT_MINUTES,
   }).catch(error => console.warn('[arrivals] could not ask the driver', error))
 
   return { arrival: row, locationName: site.name }
@@ -130,7 +130,6 @@ export async function openArrival(
 async function recordArrivedEvent(
   db: Database,
   arrival: OpenArrival,
-  outcome: ArrivalOutcome,
 ): Promise<string> {
   const eventId = crypto.randomUUID()
   const [driver] = await db
@@ -162,7 +161,7 @@ async function recordArrivedEvent(
       gps: latitude != null && longitude != null
         ? { latitude, longitude, accuracyMeters: arrival.accuracyMeters ?? undefined }
         : null,
-      payload: { source: outcome === 'AUTO' ? 'geofence-auto' : 'geofence-confirmed' },
+      payload: { source: 'geofence-confirmed' },
     })
   })
   return eventId
@@ -175,11 +174,26 @@ export async function settleArrival(
   outcome: ArrivalOutcome,
 ): Promise<void> {
   if (arrival.settledAt) return
-  const eventId = outcome === 'DISMISSED' ? null : await recordArrivedEvent(db, arrival, outcome)
+  // Only the driver's own yes records an arrival. An unanswered question just
+  // closes; the driver taps Arrive when they are really there.
+  const eventId = outcome === 'CONFIRMED' ? await recordArrivedEvent(db, arrival) : null
   await db
     .update(tripArrivals)
     .set({ settledAt: new Date(), outcome, eventId })
     .where(and(eq(tripArrivals.id, arrival.id), isNull(tripArrivals.settledAt)))
+  // "Yes, I'm here" is the driver saying so, the same as tapping Arrive.
+  if (outcome === 'CONFIRMED') {
+    await db
+      .update(trips)
+      .set({ arrivedAt: arrival.enteredAt, status: 'DROPOFF_IN_PROGRESS', updatedAt: new Date() })
+      .where(and(
+        eq(trips.id, arrival.tripId),
+        eq(trips.destinationLocationId, arrival.locationId),
+        isNull(trips.arrivedAt),
+        sql`${trips.status} in ${LIVE_TRIP_STATUSES}`,
+        sql`${trips.status} <> 'PICKUP_IN_PROGRESS'`,
+      ))
+  }
 }
 
 export async function loadArrival(
