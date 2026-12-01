@@ -64,7 +64,6 @@ struct HomeView: View {
         case contacts(origin: NamedPlace?, destination: NamedPlace?)
         case documents
         case shipcsx(containerId: String)
-        case bobtail
 
         var id: String {
             switch self {
@@ -77,7 +76,6 @@ struct HomeView: View {
             case .contacts: return "contacts"
             case .documents: return "documents"
             case .shipcsx(let containerId): return "shipcsx-\(containerId)"
-            case .bobtail: return "bobtail"
             }
         }
     }
@@ -209,7 +207,7 @@ struct HomeView: View {
                     Text("No active trip")
                         .font(.system(size: 24, weight: .bold, design: .monospaced))
                         .foregroundColor(Brand.navy)
-                    Text("Start a pickup to put a container on this card, or a bobtail to run the tractor alone.")
+                    Text("Start a pickup to put a container on this card.")
                         .font(.subheadline)
                         .foregroundColor(Brand.muted)
                         .multilineTextAlignment(.center)
@@ -292,11 +290,6 @@ struct HomeView: View {
             Button(stepping ? "Saving…" : main.label) { main.act() }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(stepping)
-
-            if displayTrip(home) == nil {
-                Button("Start Bobtail") { sheet = .bobtail }
-                    .buttonStyle(DarkButtonStyle())
-            }
 
             if let active = home.active, canAttachContainer(home), arrivedTripId != active.trip.id {
                 Button("Add Container to Chassis") {
@@ -504,8 +497,6 @@ struct HomeView: View {
                 DriverDocumentsSheet()
             case .shipcsx(let containerId):
                 ShipcsxCheckView(containerId: containerId)
-            case .bobtail:
-                BobtailSheet()
             }
         }
         .sheetChrome()

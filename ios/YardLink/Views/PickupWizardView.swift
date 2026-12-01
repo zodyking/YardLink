@@ -9,6 +9,7 @@ struct PickupWizardView: View {
 
     @State private var showingCamera = false
     @State private var confirmingCancel = false
+    @State private var startingBobtail = false
 
     init(mode: PickupFlow.Mode, model: AppModel, onFinished: @escaping () -> Void) {
         _flow = StateObject(wrappedValue: PickupFlow(mode: mode, model: model))
@@ -78,6 +79,10 @@ struct PickupWizardView: View {
                 cancelLabel: "Keep Going",
                 actions: [.destructive("Cancel Pickup") { Task { await flow.abandon() } }]
             )
+            .sheet(isPresented: $startingBobtail) {
+                BobtailSheet { close() }
+                    .sheetChrome()
+            }
             .task { await flow.start() }
             .onChange(of: flow.finished) { finished in
                 if finished { close() }
@@ -132,6 +137,11 @@ struct PickupWizardView: View {
             detail: "A chassis with nothing on it",
             selected: flow.kind == "BARE_CHASSIS"
         ) { Task { await flow.choose(kind: "BARE_CHASSIS") } }
+        OptionRow(
+            symbol: "steeringwheel",
+            title: "Bobtail",
+            detail: "The tractor alone, nothing to pick up"
+        ) { startingBobtail = true }
     }
 
     @ViewBuilder

@@ -1049,6 +1049,8 @@ struct DriverDocumentsSheet: View {
 struct BobtailSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    /// The bobtail is on the road: whatever opened this can close too.
+    var onStarted: () -> Void = {}
 
     @State private var from: LocationListItem?
     @State private var to: LocationListItem?
@@ -1131,6 +1133,7 @@ struct BobtailSheet: View {
                 gps: await LocationFix.shared.current()
             ))
             dismiss()
+            onStarted()
         } catch {
             errorMessage = model.handle(error)
         }
