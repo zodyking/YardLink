@@ -576,10 +576,10 @@ struct HomeView: View {
         return canSwap ? .swap(ofTripId: trip.id) : nil
     }
 
-    /// The live trip's box, when the trip is headed to a terminal (port or rail).
+    /// The live trip's box, when the trip is headed to a rail yard.
     private func terminalContainer(_ home: HomePayload) -> String? {
         guard let active = home.active,
-              ["MARINE_TERMINAL", "RAIL_TERMINAL"].contains(active.destination?.type ?? ""),
+              active.destination?.type == "RAIL_TERMINAL",
               let containerId = active.container?.id
         else { return nil }
         return containerId
