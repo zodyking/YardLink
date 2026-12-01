@@ -45,10 +45,12 @@ const SWAP_SAME_VISIT_MS = 3 * 60 * 60 * 1000
 
 /**
  * Sweeps a driver's (or, for an admin, the whole company's) completed trips
- * for swap pairings where both halves finished, but far enough apart that
- * they were never actually the same visit -- and clears the stale tag. Safe
- * to call on any read path that shows trip history; it only ever removes a
- * pairing, never adds one, so it's idempotent and side-effect-free besides.
+ * for swap pairings that were never one visit -- the empty's drop-off and the
+ * load's pickup far apart in time -- and clears the stale tag. The load's own
+ * drop-off is hours later at the rail yard or port in any real swap, so it is
+ * the empty's drop against the load's pickup that is compared. Safe to call
+ * on any read path that shows trip history; it only ever removes a pairing,
+ * never adds one.
  */
 export async function reconcileSwapPairings(
   db: Database,
@@ -56,33 +58,31 @@ export async function reconcileSwapPairings(
   driverId: string | null,
 ): Promise<void> {
   const scope = driverId
-    ? and(eq(trips.companyId, companyId), eq(trips.driverId, driverId), isNotNull(trips.swapPairTripId), eq(trips.status, 'COMPLETED'))
-    : and(eq(trips.companyId, companyId), isNotNull(trips.swapPairTripId), eq(trips.status, 'COMPLETED'))
+    ? and(eq(trips.companyId, companyId), eq(trips.driverId, driverId), isNotNull(trips.swapPairTripId), eq(trips.status, 'COMPLETED'), eq(trips.isLoaded, false))
+    : and(eq(trips.companyId, companyId), isNotNull(trips.swapPairTripId), eq(trips.status, 'COMPLETED'), eq(trips.isLoaded, false))
 
-  const candidates = await db
+  const empties = await db
     .select({ id: trips.id, swapPairTripId: trips.swapPairTripId, droppedOffAt: trips.droppedOffAt })
     .from(trips)
     .where(scope)
 
-  if (!candidates.length) return
+  const loadIds = empties.map(c => c.swapPairTripId).filter((id): id is string => Boolean(id))
+  if (!loadIds.length) return
 
-  const pairIds = candidates.map(c => c.swapPairTripId).filter((id): id is string => Boolean(id))
-  if (!pairIds.length) return
-
-  const pairs = await db
-    .select({ id: trips.id, droppedOffAt: trips.droppedOffAt, status: trips.status })
+  const loads = await db
+    .select({ id: trips.id, pickedUpAt: trips.pickedUpAt, status: trips.status })
     .from(trips)
-    .where(inArray(trips.id, pairIds))
-  const pairById = new Map(pairs.map(p => [p.id, p]))
+    .where(inArray(trips.id, loadIds))
+  const loadById = new Map(loads.map(p => [p.id, p]))
 
   const staleIds = new Set<string>()
-  for (const candidate of candidates) {
-    if (!candidate.swapPairTripId || !candidate.droppedOffAt) continue
-    const pair = pairById.get(candidate.swapPairTripId)
-    if (!pair || pair.status !== 'COMPLETED' || !pair.droppedOffAt) continue
-    if (Math.abs(candidate.droppedOffAt.getTime() - pair.droppedOffAt.getTime()) > SWAP_SAME_VISIT_MS) {
-      staleIds.add(candidate.id)
-      staleIds.add(candidate.swapPairTripId)
+  for (const empty of empties) {
+    if (!empty.swapPairTripId || !empty.droppedOffAt) continue
+    const load = loadById.get(empty.swapPairTripId)
+    if (!load || load.status !== 'COMPLETED' || !load.pickedUpAt) continue
+    if (Math.abs(empty.droppedOffAt.getTime() - load.pickedUpAt.getTime()) > SWAP_SAME_VISIT_MS) {
+      staleIds.add(empty.id)
+      staleIds.add(empty.swapPairTripId)
     }
   }
 
@@ -1407,195 +1407,243 @@ export async function recordManualTrip(
   auth: AuthContext & { driverId: string },
   input: RecordManualTripInput,
 ): Promise<{ trip: Trip, container: Container | null }> {
+  assertManualTimes(input)
+  return db.transaction(tx => writeManualTrip(tx, auth, input))
+}
+
+/**
+ * A customer swap logged after the fact: the empty brought in and the load
+ * taken out at the same stop, written as the two finished trips a live swap
+ * leaves behind and paired the same way the Swap button pairs them.
+ */
+export async function recordManualSwap(
+  db: Database,
+  auth: AuthContext & { driverId: string },
+  input: { empty: RecordManualTripInput, load: RecordManualTripInput },
+): Promise<{ empty: Trip, load: Trip }> {
+  const { empty, load } = input
+  if (empty.kind !== 'CONTAINER' || load.kind !== 'CONTAINER') {
+    throw createError({ statusCode: 422, statusMessage: 'A swap is an empty container in and a load out.' })
+  }
+  if (empty.destinationLocationId !== load.originLocationId) {
+    throw createError({ statusCode: 422, statusMessage: 'The empty and the load must meet at the same stop.' })
+  }
+  if (normalizeContainerNumber(empty.containerNumber ?? '') === normalizeContainerNumber(load.containerNumber ?? '')) {
+    throw createError({ statusCode: 422, statusMessage: 'The empty and the load must be different containers.' })
+  }
+  if (load.pickedUpAt.getTime() < empty.droppedOffAt.getTime()) {
+    throw createError({ statusCode: 422, statusMessage: 'The load is picked up after the empty is dropped.' })
+  }
+  assertManualTimes(empty)
+  assertManualTimes(load)
+
+  return db.transaction(async (tx) => {
+    const emptyTrip = (await writeManualTrip(tx, auth, { ...empty, isLoaded: false })).trip
+    const loadTrip = (await writeManualTrip(tx, auth, { ...load, isLoaded: true })).trip
+    const now = new Date()
+    await tx.update(trips).set({ swapPairTripId: loadTrip.id, updatedAt: now }).where(eq(trips.id, emptyTrip.id))
+    await tx.update(trips).set({ swapPairTripId: emptyTrip.id, updatedAt: now }).where(eq(trips.id, loadTrip.id))
+    return {
+      empty: { ...emptyTrip, swapPairTripId: loadTrip.id },
+      load: { ...loadTrip, swapPairTripId: emptyTrip.id },
+    }
+  })
+}
+
+function assertManualTimes(input: RecordManualTripInput) {
   if (input.droppedOffAt.getTime() < input.pickedUpAt.getTime()) {
     throw createError({ statusCode: 422, statusMessage: 'Drop-off cannot be before pickup.' })
   }
   if (input.pickedUpAt.getTime() > Date.now() + 5 * 60 * 1000) {
     throw createError({ statusCode: 422, statusMessage: 'A trip cannot be recorded in the future.' })
   }
+}
 
-  return db.transaction(async (tx) => {
-    await loadLocation(tx, auth.companyId, input.originLocationId)
-    const destination = await loadLocation(tx, auth.companyId, input.destinationLocationId)
-    const isFinalRelease = dropoffCompletesServiceLife(destination.type)
-    const containerStatus = containerStatusAfterDropoff(destination.type)
-    const isLoaded = input.kind === 'BARE_CHASSIS' ? false : input.isLoaded
-    const sealNumber = input.kind === 'BARE_CHASSIS' ? null : sealForLoadedContainer(isLoaded, input.sealNumber)
+async function writeManualTrip(
+  tx: DbExecutor,
+  auth: AuthContext & { driverId: string },
+  input: RecordManualTripInput,
+): Promise<{ trip: Trip, container: Container | null }> {
+  await loadLocation(tx, auth.companyId, input.originLocationId)
+  const destination = await loadLocation(tx, auth.companyId, input.destinationLocationId)
+  const isFinalRelease = dropoffCompletesServiceLife(destination.type)
+  const containerStatus = containerStatusAfterDropoff(destination.type)
+  const isLoaded = input.kind === 'BARE_CHASSIS' ? false : input.isLoaded
+  const sealNumber = input.kind === 'BARE_CHASSIS' ? null : sealForLoadedContainer(isLoaded, input.sealNumber)
 
-    let chassisId: string | null = null
-    if (input.chassisNumber?.trim()) {
-      const normalized = input.chassisNumber.trim().toUpperCase()
-      const [chassisRow] = await tx
-        .select()
-        .from(chassisTable)
-        .where(and(eq(chassisTable.companyId, auth.companyId), eq(chassisTable.number, normalized)))
-        .limit(1)
-      if (!chassisRow) {
-        throw createError({ statusCode: 404, statusMessage: `Chassis ${normalized} was not found.` })
-      }
-      chassisId = chassisRow.id
-    } else if (input.kind === 'BARE_CHASSIS') {
-      throw createError({ statusCode: 422, statusMessage: 'Enter a chassis number.' })
+  let chassisId: string | null = null
+  if (input.chassisNumber?.trim()) {
+    const normalized = input.chassisNumber.trim().toUpperCase()
+    const [chassisRow] = await tx
+      .select()
+      .from(chassisTable)
+      .where(and(eq(chassisTable.companyId, auth.companyId), eq(chassisTable.number, normalized)))
+      .limit(1)
+    if (!chassisRow) {
+      throw createError({ statusCode: 404, statusMessage: `Chassis ${normalized} was not found.` })
     }
+    chassisId = chassisRow.id
+  } else if (input.kind === 'BARE_CHASSIS') {
+    throw createError({ statusCode: 422, statusMessage: 'Enter a chassis number.' })
+  }
 
-    let container: Container | null = null
-    let claimedContainerId: string | null = null
+  let container: Container | null = null
+  let claimedContainerId: string | null = null
 
-    if (input.kind === 'CONTAINER') {
-      if (!input.containerNumber || !input.containerType) {
-        throw createError({ statusCode: 422, statusMessage: 'Enter a container number.' })
-      }
-      const claim = await claimContainerForPickup(tx, {
-        companyId: auth.companyId,
-        driverId: auth.driverId,
-        userId: auth.userId,
-        rawNumber: input.containerNumber,
-        containerType: input.containerType,
-        equipmentType: input.equipmentType ?? undefined,
-      })
-      claimedContainerId = claim.container.id
+  if (input.kind === 'CONTAINER') {
+    if (!input.containerNumber || !input.containerType) {
+      throw createError({ statusCode: 422, statusMessage: 'Enter a container number.' })
     }
+    const claim = await claimContainerForPickup(tx, {
+      companyId: auth.companyId,
+      driverId: auth.driverId,
+      userId: auth.userId,
+      rawNumber: input.containerNumber,
+      containerType: input.containerType,
+      equipmentType: input.equipmentType ?? undefined,
+    })
+    claimedContainerId = claim.container.id
+  }
 
-    // The trip row is inserted with a known id before any event references
-    // it — every other mover here operates on a trip that already exists,
-    // and the duty-cycle filing below keys events to a real tripId the same
-    // way, rather than inventing a chicken-and-egg special case.
-    const tripId = crypto.randomUUID()
-    const reference = await nextTripReference(tx, auth.companyId)
-    const [trip] = await tx
-      .insert(trips)
-      .values({
-        id: tripId,
+  // The trip row is inserted with a known id before any event references
+  // it — every other mover here operates on a trip that already exists,
+  // and the duty-cycle filing below keys events to a real tripId the same
+  // way, rather than inventing a chicken-and-egg special case.
+  const tripId = crypto.randomUUID()
+  const reference = await nextTripReference(tx, auth.companyId)
+  const [trip] = await tx
+    .insert(trips)
+    .values({
+      id: tripId,
+      companyId: auth.companyId,
+      reference,
+      driverId: auth.driverId,
+      containerId: claimedContainerId,
+      chassisId,
+      originLocationId: input.originLocationId,
+      destinationLocationId: input.destinationLocationId,
+      kind: input.kind,
+      status: 'COMPLETED',
+      isLoaded,
+      sealNumber,
+      customer: input.customer?.trim() || null,
+      isFinalRelease,
+      pickedUpAt: input.pickedUpAt,
+      droppedOffAt: input.droppedOffAt,
+      completedAt: input.droppedOffAt,
+      driverNotes: input.notes?.trim() || null,
+    })
+    .returning()
+
+  if (!trip) {
+    throw createError({ statusCode: 500, statusMessage: 'Could not record the trip.' })
+  }
+
+  if (claimedContainerId) {
+    // Opens the duty cycle at pickup, same as a live PICKUP_CONFIRMED.
+    await recordEvent(
+      tx,
+      {
+        id: crypto.randomUUID(),
         companyId: auth.companyId,
-        reference,
-        driverId: auth.driverId,
         containerId: claimedContainerId,
+        eventType: 'PICKUP_CONFIRMED',
+        occurredAt: input.pickedUpAt,
+        actorUserId: auth.userId,
+        actorDriverId: auth.driverId,
+        tripId,
+        locationId: input.originLocationId,
         chassisId,
-        originLocationId: input.originLocationId,
-        destinationLocationId: input.destinationLocationId,
-        kind: input.kind,
-        status: 'COMPLETED',
+        payload: { isLoaded, sealNumber, manualTrip: true },
+        notes: 'Recorded manually by the driver.',
+      },
+      {
+        activePoolState: 'DRIVER_CUSTODY',
+        currentDriverId: auth.driverId,
+        currentLocationId: null,
+        currentChassisId: chassisId,
+        activeMovementId: tripId,
         isLoaded,
         sealNumber,
-        customer: input.customer?.trim() || null,
-        isFinalRelease,
-        pickedUpAt: input.pickedUpAt,
-        droppedOffAt: input.droppedOffAt,
-        completedAt: input.droppedOffAt,
-        driverNotes: input.notes?.trim() || null,
-      })
-      .returning()
+        containerStatus: 'IN_TRANSIT',
+      },
+    )
 
-    if (!trip) {
-      throw createError({ statusCode: 500, statusMessage: 'Could not record the trip.' })
-    }
+    // Then closes it at drop-off, same as a live DROPOFF_CONFIRMED — this
+    // is the patch that sticks, since it runs after the one above.
+    await recordEvent(
+      tx,
+      {
+        id: crypto.randomUUID(),
+        companyId: auth.companyId,
+        containerId: claimedContainerId,
+        eventType: 'DROPOFF_CONFIRMED',
+        occurredAt: input.droppedOffAt,
+        actorUserId: auth.userId,
+        actorDriverId: auth.driverId,
+        tripId,
+        locationId: input.destinationLocationId,
+        chassisId,
+        payload: { isFinalRelease, containerStatus, manualTrip: true },
+        notes: 'Recorded manually by the driver.',
+      },
+      {
+        activePoolState: isFinalRelease ? 'INACTIVE' : 'AT_LOCATION',
+        currentDriverId: null,
+        currentLocationId: input.destinationLocationId,
+        activeMovementId: null,
+        currentChassisId: chassisId,
+        releasedAt: isFinalRelease ? input.droppedOffAt : null,
+        containerStatus,
+      },
+    )
 
-    if (claimedContainerId) {
-      // Opens the duty cycle at pickup, same as a live PICKUP_CONFIRMED.
-      await recordEvent(
-        tx,
-        {
-          id: crypto.randomUUID(),
-          companyId: auth.companyId,
-          containerId: claimedContainerId,
-          eventType: 'PICKUP_CONFIRMED',
-          occurredAt: input.pickedUpAt,
-          actorUserId: auth.userId,
-          actorDriverId: auth.driverId,
-          tripId,
-          locationId: input.originLocationId,
-          chassisId,
-          payload: { isLoaded, sealNumber, manualTrip: true },
-          notes: 'Recorded manually by the driver.',
-        },
-        {
-          activePoolState: 'DRIVER_CUSTODY',
-          currentDriverId: auth.driverId,
-          currentLocationId: null,
-          currentChassisId: chassisId,
-          activeMovementId: tripId,
-          isLoaded,
-          sealNumber,
-          containerStatus: 'IN_TRANSIT',
-        },
-      )
-
-      // Then closes it at drop-off, same as a live DROPOFF_CONFIRMED — this
-      // is the patch that sticks, since it runs after the one above.
-      await recordEvent(
-        tx,
-        {
-          id: crypto.randomUUID(),
-          companyId: auth.companyId,
-          containerId: claimedContainerId,
-          eventType: 'DROPOFF_CONFIRMED',
-          occurredAt: input.droppedOffAt,
-          actorUserId: auth.userId,
-          actorDriverId: auth.driverId,
-          tripId,
-          locationId: input.destinationLocationId,
-          chassisId,
-          payload: { isFinalRelease, containerStatus, manualTrip: true },
-          notes: 'Recorded manually by the driver.',
-        },
-        {
-          activePoolState: isFinalRelease ? 'INACTIVE' : 'AT_LOCATION',
-          currentDriverId: null,
-          currentLocationId: input.destinationLocationId,
-          activeMovementId: null,
-          currentChassisId: chassisId,
-          releasedAt: isFinalRelease ? input.droppedOffAt : null,
-          containerStatus,
-        },
-      )
-
-      if (chassisId) {
-        await tx
-          .update(chassisTable)
-          .set({ currentContainerId: claimedContainerId, status: 'IN_USE', updatedAt: new Date() })
-          .where(and(eq(chassisTable.id, chassisId), eq(chassisTable.companyId, auth.companyId)))
-      }
-
-      if (isFinalRelease) {
-        await recordEvent(tx, {
-          id: crypto.randomUUID(),
-          companyId: auth.companyId,
-          containerId: claimedContainerId,
-          eventType: 'RELEASED',
-          occurredAt: input.droppedOffAt,
-          actorUserId: auth.userId,
-          actorDriverId: auth.driverId,
-          tripId,
-          locationId: input.destinationLocationId,
-          notes: 'Final release from the tracked network.',
-        })
-      }
-
-      const [fresh] = await tx.select().from(containers).where(eq(containers.id, claimedContainerId)).limit(1)
-      container = fresh ?? null
-    }
-    else if (chassisId) {
+    if (chassisId) {
       await tx
         .update(chassisTable)
-        .set({
-          currentContainerId: null,
-          currentLocationId: input.destinationLocationId,
-          status: 'AVAILABLE',
-          updatedAt: new Date(),
-        })
+        .set({ currentContainerId: claimedContainerId, status: 'IN_USE', updatedAt: new Date() })
         .where(and(eq(chassisTable.id, chassisId), eq(chassisTable.companyId, auth.companyId)))
     }
 
-    if (input.resolvesGap) {
-      await tx.delete(tripGaps).where(and(
-        eq(tripGaps.companyId, auth.companyId),
-        eq(tripGaps.priorTripId, input.resolvesGap.priorTripId),
-        eq(tripGaps.nextTripId, input.resolvesGap.nextTripId),
-      ))
+    if (isFinalRelease) {
+      await recordEvent(tx, {
+        id: crypto.randomUUID(),
+        companyId: auth.companyId,
+        containerId: claimedContainerId,
+        eventType: 'RELEASED',
+        occurredAt: input.droppedOffAt,
+        actorUserId: auth.userId,
+        actorDriverId: auth.driverId,
+        tripId,
+        locationId: input.destinationLocationId,
+        notes: 'Final release from the tracked network.',
+      })
     }
 
-    return { trip, container }
-  })
+    const [fresh] = await tx.select().from(containers).where(eq(containers.id, claimedContainerId)).limit(1)
+    container = fresh ?? null
+  }
+  else if (chassisId) {
+    await tx
+      .update(chassisTable)
+      .set({
+        currentContainerId: null,
+        currentLocationId: input.destinationLocationId,
+        status: 'AVAILABLE',
+        updatedAt: new Date(),
+      })
+      .where(and(eq(chassisTable.id, chassisId), eq(chassisTable.companyId, auth.companyId)))
+  }
+
+  if (input.resolvesGap) {
+    await tx.delete(tripGaps).where(and(
+      eq(tripGaps.companyId, auth.companyId),
+      eq(tripGaps.priorTripId, input.resolvesGap.priorTripId),
+      eq(tripGaps.nextTripId, input.resolvesGap.nextTripId),
+    ))
+  }
+
+  return { trip, container }
 }
 
 export interface AttachContainerInput {
