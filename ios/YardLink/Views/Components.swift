@@ -15,6 +15,12 @@ enum Format {
         return formatter
     }()
 
+    private static let monthDayFormat: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMdd")
+        return formatter
+    }()
+
     private static let iso: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -25,6 +31,11 @@ enum Format {
     static func dateTime(_ date: Date?) -> String {
         guard let date else { return "—" }
         return dayTime.string(from: date)
+    }
+
+    /// "11/28".
+    static func monthDay(_ date: Date) -> String {
+        monthDayFormat.string(from: date)
     }
 
     static func day(_ date: Date) -> String {
@@ -407,5 +418,117 @@ struct ActionTile: View {
         .overlay(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous).stroke(primary ? Color.clear : Brand.line))
         .shadow(color: Brand.navy.opacity(primary ? 0.18 : 0.06), radius: 6, x: 0, y: 2)
         .contentShape(Rectangle())
+    }
+}
+
+/// The last ShipCSX check for a container: the status as a headline with its
+/// colour, terminal and load/empty as chips, then the rest of what CSX said.
+struct ShipcsxCard: View {
+    let snapshot: ShipcsxSnapshot?
+
+    private var tint: Color {
+        switch snapshot?.tone {
+        case .ready: return Brand.ok
+        case .attention: return Brand.warn
+        case .problem: return Brand.danger
+        default: return Brand.muted
+        }
+    }
+
+    private var symbol: String {
+        switch snapshot?.tone {
+        case .ready: return "checkmark.circle.fill"
+        case .attention: return "exclamationmark.triangle.fill"
+        case .problem: return "xmark.octagon.fill"
+        default: return snapshot == nil ? "questionmark.circle.fill" : "info.circle.fill"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.title2)
+                    .foregroundColor(tint)
+                    .frame(width: 44, height: 44)
+                    .background(tint.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(snapshot?.statusLabel ?? "Not checked yet")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(Brand.navy)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(Brand.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+
+            if let snapshot {
+                if let error = snapshot.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundColor(Brand.danger)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                }
+
+                let chips = chips(snapshot)
+                if !chips.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(chips, id: \.text) { chip in
+                            Label(chip.text, systemImage: chip.symbol)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Brand.navy)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Brand.navy.opacity(0.06))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+                }
+
+                if !snapshot.details.isEmpty {
+                    Divider()
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 14) {
+                        ForEach(snapshot.details, id: \.label) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.label.uppercased())
+                                    .font(.caption2.weight(.bold))
+                                    .tracking(0.6)
+                                    .foregroundColor(Brand.muted)
+                                Text(item.value)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(Brand.navy)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
+    }
+
+    private func chips(_ snapshot: ShipcsxSnapshot) -> [(symbol: String, text: String)] {
+        var chips: [(symbol: String, text: String)] = []
+        if let terminal = snapshot.terminalName, !terminal.isEmpty { chips.append(("mappin.and.ellipse", terminal)) }
+        if let loadEmpty = snapshot.loadEmptyLabel { chips.append(("shippingbox.fill", loadEmpty)) }
+        return chips
+    }
+
+    private var subtitle: String {
+        guard let snapshot else { return "Tap Check CSX to look it up." }
+        var parts: [String] = []
+        if let checkedAt = snapshot.checkedAt { parts.append("Checked \(Format.dateTime(checkedAt))") }
+        if let asOf = snapshot.asOf { parts.append("CSX as of \(asOf)") }
+        return parts.joined(separator: " · ")
     }
 }

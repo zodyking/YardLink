@@ -142,24 +142,7 @@ struct ContainerDetailView: View {
     @ViewBuilder
     private func shipcsx(_ detail: ContainerDetail) -> some View {
         SectionTitle(text: "ShipCSX")
-        Card {
-            HStack {
-                Text(detail.shipcsx?.statusLabel ?? "Not checked")
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(Brand.navy)
-                Spacer()
-                if let checkedAt = detail.shipcsx?.checkedAt {
-                    Text(Format.dateTime(checkedAt))
-                        .font(.caption)
-                        .foregroundColor(Brand.muted)
-                }
-            }
-            if let snapshot = detail.shipcsx {
-                ForEach(snapshot.rows, id: \.label) { row in
-                    InfoRow(label: row.label, value: row.value)
-                }
-            }
-        }
+        ShipcsxCard(snapshot: detail.shipcsx)
     }
 
     @ViewBuilder
@@ -177,7 +160,7 @@ struct ContainerDetailView: View {
                 if cycles.count > 1 {
                     Menu {
                         ForEach(cycles) { option in
-                            Button("Cycle \(option.sequence) · \(option.statusLabel) · \(Format.dateTime(option.startedAt))") {
+                            Button("Cycle \(option.sequence) · \(cycleRange(option))") {
                                 selectedCycleId = option.id
                             }
                         }
@@ -190,9 +173,14 @@ struct ContainerDetailView: View {
             Card {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Cycle \(cycle.sequence)")
-                            .font(.headline)
-                            .foregroundColor(Brand.navy)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("Cycle \(cycle.sequence)")
+                                .font(.headline)
+                                .foregroundColor(Brand.navy)
+                            Text(cycleRange(cycle))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundColor(Brand.ink)
+                        }
                         Text(cycleLine(cycle))
                             .font(.footnote)
                             .foregroundColor(Brand.muted)
@@ -216,6 +204,12 @@ struct ContainerDetailView: View {
                 }
             }
         }
+    }
+
+    /// "11/28 – Ongoing", or "11/28 – 12/01" once returned.
+    private func cycleRange(_ cycle: DutyCycle) -> String {
+        let end = cycle.completedAt.map(Format.monthDay) ?? (cycle.status == "ACTIVE" ? "Ongoing" : "—")
+        return "\(cycle.startedAt.map(Format.monthDay) ?? "—") – \(end)"
     }
 
     /// Where the cycle started and, once returned, where it ended.

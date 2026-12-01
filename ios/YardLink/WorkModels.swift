@@ -960,20 +960,45 @@ struct ShipcsxSnapshot: Decodable, Hashable {
         }
     }
 
-    /// What ShipCSX showed, label and value, in the order its card lists them.
-    var rows: [(label: String, value: String)] {
-        let order = ["Load / Empty", "Waybill Date", "In-Gate Readiness", "Gate Window",
-                     "Out-Gate Readiness", "Last Free Day", "Storage", "Status", "Reason"]
-        let fields = rawPayload?.fields ?? [:]
-        var rows: [(label: String, value: String)] = []
-        if let terminalName, !terminalName.isEmpty { rows.append(("Terminal", terminalName)) }
-        for label in order {
-            if let value = fields[label]?.trimmingCharacters(in: .whitespaces), !value.isEmpty, value != "---" {
-                rows.append((label, value))
-            }
+    /// How the status reads at a glance: green when the box can go, amber
+    /// when something is needed first, red when the check itself failed.
+    enum Tone { case ready, attention, problem, unknown }
+
+    var tone: Tone {
+        if error != nil { return .problem }
+        let status = statusLabel.lowercased()
+        if status.contains("not ready") || status.contains("required") || status.contains("hold") || status == "not on csx" {
+            return .attention
         }
-        if let asOf = rawPayload?.asOf, !asOf.isEmpty { rows.append(("ShipCSX as of", asOf)) }
-        return rows
+        if status.contains("ready") || status == "in-gate" || status == "notified" { return .ready }
+        return .unknown
+    }
+
+    /// Load or empty, as ShipCSX has it.
+    var loadEmptyLabel: String? { field("Load / Empty") }
+
+    /// The rest of what ShipCSX showed, in its own order, leaving out the
+    /// status already shown as the headline and fields with nothing in them.
+    var details: [(label: String, value: String)] {
+        let order = ["Waybill Date", "In-Gate Readiness", "Gate Window",
+                     "Out-Gate Readiness", "Last Free Day", "Storage", "Status", "Reason"]
+        return order.compactMap { label in
+            guard let value = field(label), value != statusLabel else { return nil }
+            return (label, value)
+        }
+    }
+
+    /// ShipCSX's own "as of" stamp, when it gave one.
+    var asOf: String? {
+        guard let text = rawPayload?.asOf?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+        return text
+    }
+
+    private func field(_ label: String) -> String? {
+        guard let value = rawPayload?.fields?[label]?.trimmingCharacters(in: .whitespaces),
+              !value.isEmpty, value != "---", value.uppercased() != "N/A"
+        else { return nil }
+        return value
     }
 }
 
