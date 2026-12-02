@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Database, DbExecutor } from '../utils/db'
 import { chassis, containerEvents, containers, locations } from '../database/schema'
 import { occupancyFromEvents, type Occupancy } from '#shared/utils/occupancy'
@@ -23,11 +23,20 @@ export async function listOnSiteContainers(
       containerStatus: containers.containerStatus,
       sealNumber: containers.sealNumber,
       doNotMove: containers.doNotMove,
-      currentChassisId: containers.currentChassisId,
+      currentChassisId: sql<string | null>`coalesce(${containers.currentChassisId}, ${chassis.id})`,
       chassisNumber: chassis.number,
     })
     .from(containers)
-    .leftJoin(chassis, eq(chassis.id, containers.currentChassisId))
+    // The box's own chassis link, or a chassis that says it carries the box
+    // when the box lost its side of the link.
+    .leftJoin(chassis, or(
+      eq(chassis.id, containers.currentChassisId),
+      and(
+        isNull(containers.currentChassisId),
+        eq(chassis.currentContainerId, containers.id),
+        isNull(chassis.deletedAt),
+      ),
+    ))
     .where(and(
       eq(containers.companyId, companyId),
       inArray(containers.currentLocationId, locationIds),

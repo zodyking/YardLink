@@ -49,9 +49,24 @@ export default defineEventHandler(async (event) => {
     ? await db.select().from(locations).where(eq(locations.id, container!.currentLocationId)).limit(1)
     : []
 
-  const [currentChassis] = container!.currentChassisId
+  // The box's own chassis link, or, when the box lost its side of it, the
+  // chassis that still says it carries this box (the link is mended here).
+  let [currentChassis] = container!.currentChassisId
     ? await db.select().from(chassis).where(eq(chassis.id, container!.currentChassisId)).limit(1)
     : []
+  if (!currentChassis) {
+    ;[currentChassis] = await db
+      .select()
+      .from(chassis)
+      .where(and(eq(chassis.currentContainerId, containerId), eq(chassis.companyId, auth.companyId), isNull(chassis.deletedAt)))
+      .limit(1)
+    if (currentChassis) {
+      await db
+        .update(containers)
+        .set({ currentChassisId: currentChassis.id })
+        .where(eq(containers.id, containerId))
+    }
+  }
 
   const [currentDriver] = container!.currentDriverId
     ? await db
