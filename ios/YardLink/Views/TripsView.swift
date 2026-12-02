@@ -10,6 +10,8 @@ struct TripsView: View {
     @State private var errorMessage: String?
     @State private var showingCalendar = false
     @State private var pickedDay: Date?
+    /// Earlier days the driver opened; all start folded.
+    @State private var openDays: Set<Date> = []
     @State private var openedTrip: OpenedTrip?
     @State private var recordingTrip: ManualTripContext?
     @State private var showingFuelReceipts = false
@@ -20,6 +22,32 @@ struct TripsView: View {
     /// directly below that trip, between it and the earlier one.
     private var gapsByNextTrip: [String: TripGap] {
         Dictionary(TripGap.find(in: trips).map { ($0.nextTripId, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A day's cards, newest first, each with the break before it underneath.
+    @ViewBuilder
+    private func entryCards(_ entries: [TripEntry], gaps: [String: TripGap]) -> some View {
+        ForEach(entries) { entry in
+            switch entry {
+            case .single(let trip):
+                NavigationLink(value: trip) {
+                    TripRow(trip: trip)
+                }
+                .buttonStyle(.plain)
+            case .swap(let empty, let load):
+                SwapRow(empty: empty, load: load)
+            }
+            // Newest first, so the break between a trip and the one
+            // before it sits underneath: older drop-off → this pickup.
+            ForEach(entry.gapTrips.compactMap { gaps[$0.id] }) { gap in
+                GapCard(
+                    gap: gap,
+                    answer: gapAnswers[gap.id],
+                    onBobtail: { Task { await confirmBobtail(gap) } },
+                    onRecordMissing: { recordingTrip = ManualTripContext(gap: gap) }
+                )
+            }
+        }
     }
 
     private var days: [(day: Date, trips: [TripEntry])] {
@@ -89,26 +117,23 @@ struct TripsView: View {
 
                     let gaps = gapsByNextTrip
                     ForEach(shownDays, id: \.day) { group in
-                        SectionTitle(text: Format.day(group.day))
-                        ForEach(group.trips) { entry in
-                            switch entry {
-                            case .single(let trip):
-                                NavigationLink(value: trip) {
-                                    TripRow(trip: trip)
-                                }
-                                .buttonStyle(.plain)
-                            case .swap(let empty, let load):
-                                SwapRow(empty: empty, load: load)
-                            }
-                            // Newest first, so the break between a trip and the one
-                            // before it sits underneath: older drop-off → this pickup.
-                            ForEach(entry.trips.compactMap { gaps[$0.id] }) { gap in
-                                GapCard(
-                                    gap: gap,
-                                    answer: gapAnswers[gap.id],
-                                    onBobtail: { Task { await confirmBobtail(gap) } },
-                                    onRecordMissing: { recordingTrip = ManualTripContext(gap: gap) }
+                        // Today lies open; earlier days fold into one card each
+                        // (a picked calendar day opens on its own).
+                        if Calendar.current.isDateInToday(group.day) || showingCalendar {
+                            SectionTitle(text: Format.day(group.day))
+                            entryCards(group.trips, gaps: gaps)
+                        } else {
+                            DayFold(
+                                day: group.day,
+                                tripCount: group.trips.compactMap(\.trip).count,
+                                isOpen: Binding(
+                                    get: { openDays.contains(group.day) },
+                                    set: { open in
+                                        if open { openDays.insert(group.day) } else { openDays.remove(group.day) }
+                                    }
                                 )
+                            ) {
+                                entryCards(group.trips, gaps: gaps)
                             }
                         }
                     }
@@ -203,6 +228,73 @@ struct TripsView: View {
 }
 
 /// Asks about a break between two trips, or shows the bobtail that explains it.
+/// An earlier day folded into one card: the weekday and date with its trip
+/// count, opening to show that day's cards. Folded each time the page opens.
+private struct DayFold<Content: View>: View {
+    let day: Date
+    let tripCount: Int
+    @Binding var isOpen: Bool
+    @ViewBuilder let content: () -> Content
+
+    private static let weekday: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEE")
+        return formatter
+    }()
+
+    private static let date: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+        return formatter
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { isOpen.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.weekday.string(from: day))
+                            .font(.headline)
+                            .foregroundColor(Brand.navy)
+                        Text(Self.date.string(from: day))
+                            .font(.footnote)
+                            .foregroundColor(Brand.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Text(tripCount == 1 ? "1 trip" : "\(tripCount) trips")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Brand.navy)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Brand.navy.opacity(0.06))
+                        .clipShape(Capsule())
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundColor(Brand.muted)
+                        .rotationEffect(.degrees(isOpen ? 0 : -90))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isOpen ? "Hides this day's trips" : "Shows this day's trips")
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 12) { content() }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Brand.navy.opacity(0.04))
+        .clipShape(RoundedRectangle(cornerRadius: Brand.radius + 4, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Brand.radius + 4, style: .continuous)
+                .stroke(Brand.line, lineWidth: 1)
+        )
+    }
+}
+
 private struct GapCard: View {
     let gap: TripGap
     let answer: String?
@@ -273,7 +365,7 @@ private struct GapSurface: ViewModifier {
     }
 }
 
-/// One card in the list: a trip, or both halves of a customer swap.
+/// One card in the list: a trip, or what changed hands at a customer swap.
 private enum TripEntry: Identifiable {
     case single(TripListItem)
     case swap(empty: TripListItem, load: TripListItem)
@@ -281,37 +373,44 @@ private enum TripEntry: Identifiable {
     var id: String {
         switch self {
         case .single(let trip): return trip.id
-        case .swap(let empty, let load): return "\(empty.id):\(load.id)"
+        case .swap(let empty, let load): return "swap:\(empty.id):\(load.id)"
         }
     }
 
-    var trips: [TripListItem] {
+    /// The trips whose breaks show under this card. A swap's two trips have
+    /// cards of their own, so the swap card carries none.
+    var gapTrips: [TripListItem] {
         switch self {
         case .single(let trip): return [trip]
-        case .swap(let empty, let load): return [load, empty]
+        case .swap: return []
         }
     }
 
-    /// Filed under the load's pickup, which is when the swap happened.
+    /// The trip itself, for counting a day's trips.
+    var trip: TripListItem? {
+        if case .single(let trip) = self { return trip }
+        return nil
+    }
+
+    /// A swap sits just under the load's card: the load is picked up there,
+    /// after the empty came in.
     var day: Date {
         switch self {
         case .single(let trip): return trip.day
-        case .swap(_, let load): return load.day
+        case .swap(_, let load): return load.day.addingTimeInterval(-0.001)
         }
     }
 
-    /// Pairs each swap into one entry when both halves are in the list.
+    /// Each trip keeps its own card; a swap adds one card between the empty
+    /// coming in and the load going out, for the boxes that changed hands.
     static func build(from trips: [TripListItem]) -> [TripEntry] {
         let byId = Dictionary(trips.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var used = Set<String>()
-        var entries: [TripEntry] = []
-        for trip in trips where !used.contains(trip.id) {
-            guard let pairId = trip.swapPairTripId, let mate = byId[pairId], mate.swapPairTripId == trip.id, !used.contains(pairId) else {
-                entries.append(.single(trip))
-                continue
-            }
-            used.insert(trip.id)
-            used.insert(pairId)
+        var paired = Set<String>()
+        var entries = trips.map(TripEntry.single)
+        for trip in trips where !paired.contains(trip.id) {
+            guard let pairId = trip.swapPairTripId, let mate = byId[pairId], mate.swapPairTripId == trip.id else { continue }
+            paired.insert(trip.id)
+            paired.insert(pairId)
             let tripLoaded = trip.isLoaded ?? false
             let mateLoaded = mate.isLoaded ?? false
             // The loaded half is the load; if both read the same, the later one.
@@ -322,34 +421,28 @@ private enum TripEntry: Identifiable {
     }
 }
 
-/// A customer swap on one card: the empty dropped and the load picked up at
-/// the same stop. Each half opens its own trip.
+/// What changed hands at a customer swap: the empty dropped and the load
+/// picked up. The drives in and out have their own cards; each line here
+/// opens its trip.
 private struct SwapRow: View {
     let empty: TripListItem
     let load: TripListItem
 
     private var place: String { load.originName ?? empty.destinationName ?? "Customer" }
 
-    /// The load's status while it is still moving; once done, the swap is done.
-    private var status: String { load.status }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label("Swap at \(place)", systemImage: "arrow.left.arrow.right")
-                    .font(.footnote.weight(.bold))
-                    .foregroundColor(Brand.navy)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                StatusPill(text: Words.tripStatus(status), color: tripStatusColor(status))
-            }
+            Label("Swap at \(place)", systemImage: "arrow.left.arrow.right")
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(Brand.navy)
+                .lineLimit(1)
             NavigationLink(value: empty) {
-                half(empty, verb: "Dropped", route: "From \(empty.originName ?? "—")")
+                half(empty, verb: "Dropped", symbol: "arrow.down.circle.fill")
             }
             .buttonStyle(.plain)
             Divider()
             NavigationLink(value: load) {
-                half(load, verb: "Picked up", route: "To \(load.destinationName ?? "No drop-off set")")
+                half(load, verb: "Picked up", symbol: "arrow.up.circle.fill")
             }
             .buttonStyle(.plain)
         }
@@ -359,9 +452,12 @@ private struct SwapRow: View {
         .cardSurface()
     }
 
-    private func half(_ trip: TripListItem, verb: String, route: String) -> some View {
+    private func half(_ trip: TripListItem, verb: String, symbol: String) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundColor(Brand.linkBlue)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(verb.uppercased())
                     .font(.system(size: 10, weight: .bold))
                     .tracking(0.8)
@@ -374,10 +470,6 @@ private struct SwapRow: View {
                     kind: .container
                 )
                 .lineLimit(1)
-                Text(route)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(Brand.ink)
-                    .lineLimit(1)
                 Text(facts(trip))
                     .font(.caption)
                     .foregroundColor(Brand.muted)
@@ -411,11 +503,10 @@ private struct TripRow: View {
     /// One scannable line instead of a row of unseparated words.
     private var facts: String {
         var items: [String] = []
-        if trip.isBobtail { return "Tractor only" }
+        if trip.isBobtail { return "" }
         if !trip.isBareChassis { items.append((trip.isLoaded ?? false) ? "Loaded" : "Empty") }
         if let line = Words.line(trip.containerType) { items.append(line) }
         if let chassis = trip.chassisNumber, !chassis.isEmpty, !trip.isBareChassis { items.append("On \(chassis)") }
-        if trip.swapPairTripId != nil { items.append("Swap") }
         return items.joined(separator: "   ·   ")
     }
 
