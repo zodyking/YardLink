@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, inArray, lte, or } from 'drizzle-orm'
+import { and, desc, eq, gte, isNotNull, isNull, inArray, lte, or } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import { chassis, containerDutyCycles, containers, documents, trips } from '../database/schema'
@@ -28,7 +28,24 @@ export async function tripDocumentCondition(db: Db, companyId: string, tripId: s
     const [cycle] = trip.dutyCycleId
       ? await db.select().from(containerDutyCycles).where(eq(containerDutyCycles.id, trip.dutyCycleId)).limit(1)
       : []
-    parts.push(equipmentFiles(documents.containerId, trip.containerId, containerWindow(trip, cycle ?? null)))
+    // The latest swap load pickup of this box in this cycle, up to this trip:
+    // a new shipment, so the box's earlier paperwork stops there.
+    const [freshStart] = cycle
+      ? await db
+          .select({ at: trips.createdAt })
+          .from(trips)
+          .where(and(
+            eq(trips.companyId, companyId),
+            eq(trips.containerId, trip.containerId),
+            isNotNull(trips.swapPairTripId),
+            eq(trips.isLoaded, true),
+            gte(trips.createdAt, cycle.startedAt),
+            lte(trips.createdAt, trip.createdAt),
+          ))
+          .orderBy(desc(trips.createdAt))
+          .limit(1)
+      : []
+    parts.push(equipmentFiles(documents.containerId, trip.containerId, containerWindow(trip, cycle ?? null, freshStart?.at ?? null)))
   }
 
   if (trip.chassisId) {
