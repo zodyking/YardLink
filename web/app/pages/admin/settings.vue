@@ -30,6 +30,7 @@ interface SettingsPayload {
     engineUrl: string
     truckProfile: TruckProfile
     schedule: CorridorSchedule
+    trafficSource: 'CHOOSE' | 'SENSORS' | 'GOOGLE'
     enabledCorridors: number
     autoIntervalMinutes: number
     intervalMinutes: number
@@ -129,7 +130,13 @@ const routingForm = ref({
   engineUrl: 'http://traffic-engine:8080',
   truckProfile: { ...DEFAULT_TRUCK_PROFILE } as TruckProfile,
   schedule: { ...DEFAULT_CORRIDOR_SCHEDULE, activeDays: [...DEFAULT_CORRIDOR_SCHEDULE.activeDays] } as CorridorSchedule,
+  trafficSource: 'CHOOSE' as 'CHOOSE' | 'SENSORS' | 'GOOGLE',
 })
+const TRAFFIC_SOURCES = [
+  { value: 'CHOOSE', label: 'Each corridor picks', detail: 'Whoever adds a corridor chooses NYC DOT sensors (free, NYC expressways) or Google (any road, uses the free allowance).' },
+  { value: 'SENSORS', label: 'NYC DOT sensors only', detail: 'Free. Google is never called, even for corridors that were set up with it; those stop updating.' },
+  { value: 'GOOGLE', label: 'Google only', detail: 'Live traffic on any road from Google, checked on the schedule below. Needs the key.' },
+] as const
 const routingBusy = ref<'save' | 'clearKey' | null>(null)
 const routingResult = ref<{ ok: boolean, message: string } | null>(null)
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -179,6 +186,7 @@ async function runRouting(action: 'save' | 'clearKey') {
           engineUrl: f.engineUrl,
           truckProfile: f.truckProfile,
           schedule: { ...f.schedule, intervalMinutes: Number(f.schedule.intervalMinutes) },
+          trafficSource: f.trafficSource,
         }
     await $fetch('/api/admin/routing', { method: 'PUT', body })
     routingForm.value.googleMapsApiKey = ''
@@ -278,6 +286,7 @@ function fill() {
     engineUrl: data.value.routing.engineUrl,
     truckProfile: { ...data.value.routing.truckProfile },
     schedule: { ...data.value.routing.schedule, activeDays: [...data.value.routing.schedule.activeDays] },
+    trafficSource: data.value.routing.trafficSource ?? 'CHOOSE',
   }
   form.timeCardOfficePhone = data.value.settings.timeCardOfficePhone
   form.timeCardDispatchPhone = data.value.settings.timeCardDispatchPhone
@@ -717,9 +726,34 @@ const countCards = computed(() => {
             :label="data.routing.hasGoogleKey ? `Google key …${data.routing.googleKeyHint}` : 'No Google key'"
           />
           <span>
-            Valhalla builds every truck route on this server at no cost. Each corridor picks its traffic source: free NYC DOT sensors (where they exist) or Google, which is checked on the schedule below.
+            Valhalla builds every truck route on this server at no cost. Live traffic comes from the free NYC DOT sensors (through the Traffic Engine) or from Google, checked on the schedule below.
           </span>
         </div>
+
+        <fieldset class="traffic-source">
+          <legend>Live traffic source</legend>
+          <label
+            v-for="option in TRAFFIC_SOURCES"
+            :key="option.value"
+            class="traffic-source-option"
+            :class="{ on: routingForm.trafficSource === option.value }"
+          >
+            <input
+              v-model="routingForm.trafficSource"
+              type="radio"
+              name="trafficSource"
+              :value="option.value"
+            >
+            <span>
+              <b>{{ option.label }}</b>
+              <small>{{ option.detail }}</small>
+            </span>
+          </label>
+          <small
+            v-if="routingForm.trafficSource === 'GOOGLE' && !data.routing.hasGoogleKey"
+            class="field-hint warn"
+          >Add the Google key below, or nobody can add a corridor.</small>
+        </fieldset>
 
         <div class="settings-grid">
           <label class="field settings-wide">

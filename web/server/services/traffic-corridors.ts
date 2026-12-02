@@ -544,7 +544,8 @@ export async function runDueCorridorChecks(db: Database, timeZone: string): Prom
     await db.delete(trafficCorridorSnapshots).where(lt(trafficCorridorSnapshots.recordedAt, new Date(Date.now() - CORRIDOR_RETENTION_MS)))
   }
 
-  if (!config.googleMapsApiKey) return { checked: 0, intervalMinutes: 0 }
+  // "Sensors only" in Settings: Google is never called, whatever corridors exist.
+  if (!config.googleMapsApiKey || config.trafficSource === 'SENSORS') return { checked: 0, intervalMinutes: 0 }
   const enabledCount = await countEnabledCorridors(db)
   const intervalMinutes = effectiveCorridorIntervalMinutes(enabledCount, config.schedule)
   if (!isWithinActiveHours(new Date(), config.schedule, timeZone)) return { checked: 0, intervalMinutes }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_CORRIDOR_SCHEDULE,
   DEFAULT_TRUCK_PROFILE,
+  allowedCorridorSources,
   autoCorridorIntervalMinutes,
   classifyTrafficTrend,
   decodePolyline6,
@@ -113,5 +114,19 @@ describe('routes and trucks', () => {
     expect(classifyTrafficTrend(1200, 1100)).toBe('STEADY')
     expect(classifyTrafficTrend(1400, 1100)).toBe('WORSENING')
     expect(classifyTrafficTrend(900, 1100)).toBe('IMPROVING')
+  })
+})
+
+describe('allowedCorridorSources', () => {
+  it('lets each corridor pick when the company leaves it open', () => {
+    expect(allowedCorridorSources('CHOOSE', true)).toEqual({ sensors: true, google: true })
+    expect(allowedCorridorSources('CHOOSE', false)).toEqual({ sensors: true, google: false })
+  })
+  it('never offers Google under sensors only, even with a key', () => {
+    expect(allowedCorridorSources('SENSORS', true)).toEqual({ sensors: true, google: false })
+  })
+  it('offers only Google under Google only, and only with a key', () => {
+    expect(allowedCorridorSources('GOOGLE', true)).toEqual({ sensors: false, google: true })
+    expect(allowedCorridorSources('GOOGLE', false)).toEqual({ sensors: false, google: false })
   })
 })

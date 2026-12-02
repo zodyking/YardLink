@@ -1,6 +1,6 @@
 import { count, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { CORRIDOR_MAX_PER_COMPANY, truckProfileKey } from '#shared/utils/traffic-corridors'
+import { CORRIDOR_MAX_PER_COMPANY, allowedCorridorSources, truckProfileKey } from '#shared/utils/traffic-corridors'
 import { trafficCorridors } from '../../database/schema'
 import { buildTruckRoute, checkCorridor, corridorDetail, engineCorridorBody, loadCorridor, matchRouteSensors, syncSensorCorridors } from '../../services/traffic-corridors'
 import { TrafficEngineError, useTrafficEngine } from '../../services/traffic-engine'
@@ -22,6 +22,19 @@ const schema = routeSchema.extend({
 export default defineEventHandler(async (event) => {
   const { auth, db, config, timeZone, viewer } = await requireCorridorAccess(event)
   const body = await readValidatedJson(event, schema)
+
+  const allowed = allowedCorridorSources(config.trafficSource, Boolean(config.googleMapsApiKey))
+  if (body.source === 'SENSORS' && !allowed.sensors) {
+    throw createError({ statusCode: 422, statusMessage: 'This company uses Google for corridor traffic. Pick Google as the source.' })
+  }
+  if (body.source === 'GOOGLE' && !allowed.google) {
+    throw createError({
+      statusCode: 422,
+      statusMessage: config.trafficSource === 'SENSORS'
+        ? 'This company uses the free NYC DOT sensors for corridor traffic, not Google.'
+        : 'Google needs a Maps key in Settings first. Use the NYC DOT sensors instead.',
+    })
+  }
 
   const [existing] = await db.select({ value: count() }).from(trafficCorridors).where(eq(trafficCorridors.companyId, auth.companyId))
   if (Number(existing?.value ?? 0) >= CORRIDOR_MAX_PER_COMPANY) {

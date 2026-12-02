@@ -1264,6 +1264,10 @@ struct TrafficCorridorList: Decodable {
     let activeEndHour: Int
     let googleReady: Bool
     let canCheckNow: Bool
+    /// The dispatcher's choice in Settings: CHOOSE, SENSORS or GOOGLE. Older servers leave it out.
+    let trafficSource: String?
+    /// Whether new corridors may use the NYC DOT sensors. Older servers leave it out (allowed).
+    let sensorsAllowed: Bool?
 }
 
 struct CorridorHistoryPoint: Decodable, Identifiable, Hashable {
