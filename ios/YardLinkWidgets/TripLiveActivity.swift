@@ -155,7 +155,7 @@ private struct StatRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 16, weight: .bold))
-                    .symbolEffect(.bounce)
+                    .symbolEffect(.bounce, value: state.stage)
                     .foregroundStyle(WidgetBrand.ok)
                 Text("Trip complete")
                     .font(.system(size: 14, weight: .bold, design: .rounded))

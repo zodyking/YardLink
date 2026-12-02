@@ -417,7 +417,7 @@ final class ShipcsxPage {
             Self.fillScript,
             arguments: ["equipment": containers.map(Self.equipment), "terminal": terminal],
             in: nil,
-            in: .page
+            contentWorld: .page
         )
         // A person's pace: about a second a container. Give it plenty, and
         // stop early if the boxes stop changing.
@@ -456,7 +456,7 @@ final class ShipcsxPage {
     /// so each tab with containers in it is opened and read.
     func resultsTabs() async -> [ResultsTab] {
         guard let webView else { return [] }
-        if let json = try? await webView.callAsyncJavaScript(Self.resultsScript, arguments: [:], in: nil, in: .page) as? String,
+        if let json = try? await webView.callAsyncJavaScript(Self.resultsScript, arguments: [:], in: nil, contentWorld: .page) as? String,
            let tabs = try? JSONDecoder().decode([ResultsTab].self, from: Data(json.utf8)), !tabs.isEmpty {
             return tabs
         }
