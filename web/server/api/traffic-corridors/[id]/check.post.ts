@@ -12,6 +12,9 @@ export default defineEventHandler(async (event) => {
   if (!viewer.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Only dispatchers can check a corridor outside its schedule.' })
   const corridor = await loadCorridor(db, auth.companyId, getRouterParam(event, 'id') ?? '')
   if (!corridor) throw createError({ statusCode: 404, statusMessage: 'Corridor not found.' })
+  if (corridor.source === 'GOOGLE' && config.trafficSource === 'SENSORS') {
+    throw createError({ statusCode: 409, statusMessage: 'Google checks are off: Settings uses the NYC DOT sensors only.' })
+  }
   try {
     await checkCorridor(db, corridor.id, config)
   }

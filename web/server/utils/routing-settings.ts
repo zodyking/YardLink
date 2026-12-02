@@ -12,7 +12,9 @@ import {
   autoCorridorIntervalMinutes,
   effectiveCorridorIntervalMinutes,
   estimateMonthlyRequests,
+  CORRIDOR_SOURCE_POLICIES,
   type CorridorSchedule,
+  type CorridorSourcePolicy,
   type RoadPreference,
   type TruckProfile,
 } from '#shared/utils/traffic-corridors'
@@ -30,6 +32,8 @@ export interface RoutingConfig {
   engineUrl: string
   truckProfile: TruckProfile
   schedule: CorridorSchedule
+  /** Which live-traffic source corridors use: each corridor's choice, sensors only, or Google only. */
+  trafficSource: CorridorSourcePolicy
 }
 
 export const DEFAULT_VALHALLA_URL = 'http://valhalla:8002'
@@ -75,6 +79,7 @@ export const routingInputSchema = z.object({
     .optional(),
   truckProfile: truckProfileSchema.optional(),
   schedule: corridorScheduleSchema.optional(),
+  trafficSource: z.enum(['CHOOSE', 'SENSORS', 'GOOGLE']).optional(),
 })
 export type RoutingInput = z.infer<typeof routingInputSchema>
 
@@ -138,6 +143,9 @@ function configFromSettings(settings: Record<string, unknown> | null | undefined
     engineUrl: (text(raw.engineUrl) || text(process.env.NUXT_TRAFFIC_ENGINE_URL) || DEFAULT_TRAFFIC_ENGINE_URL).replace(/\/+$/, ''),
     truckProfile: profileFrom(raw.truckProfile),
     schedule: scheduleFrom(raw.schedule),
+    trafficSource: (CORRIDOR_SOURCE_POLICIES as readonly unknown[]).includes(raw.trafficSource)
+      ? raw.trafficSource as CorridorSourcePolicy
+      : 'CHOOSE',
   }
 }
 
@@ -163,6 +171,7 @@ export async function saveRoutingConfig(db: DbExecutor, companyId: string, input
   if (input.valhallaUrl !== undefined) routing.valhallaUrl = input.valhallaUrl.replace(/\/+$/, '')
   if (input.engineUrl !== undefined) routing.engineUrl = input.engineUrl.replace(/\/+$/, '')
   if (input.truckProfile) routing.truckProfile = input.truckProfile
+  if (input.trafficSource) routing.trafficSource = input.trafficSource
   if (input.schedule) {
     routing.schedule = { ...input.schedule, activeDays: [...new Set(input.schedule.activeDays)].sort() }
   }
@@ -184,7 +193,8 @@ export async function countEnabledCorridors(db: DbExecutor, companyId?: string):
 
 /** What the web app may see, plus the free-tier math for the Settings page. */
 export async function summarizeRouting(db: DbExecutor, config: RoutingConfig) {
-  const corridors = await countEnabledCorridors(db)
+  // Under "sensors only" Google is never called, so nothing counts toward its allowance.
+  const corridors = config.trafficSource === 'SENSORS' ? 0 : await countEnabledCorridors(db)
   const interval = effectiveCorridorIntervalMinutes(corridors, config.schedule)
   const estimated = estimateMonthlyRequests(corridors, interval, config.schedule)
   return {
@@ -194,6 +204,7 @@ export async function summarizeRouting(db: DbExecutor, config: RoutingConfig) {
     engineUrl: config.engineUrl,
     truckProfile: config.truckProfile,
     schedule: config.schedule,
+    trafficSource: config.trafficSource,
     enabledCorridors: corridors,
     autoIntervalMinutes: autoCorridorIntervalMinutes(corridors, config.schedule),
     intervalMinutes: interval,

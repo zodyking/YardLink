@@ -8498,6 +8498,60 @@ body,
   gap: var(--s2);
 }
 
+/* Routing and traffic: which live-traffic source corridors use. */
+.traffic-source {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.traffic-source legend {
+  margin-bottom: var(--s2);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--color-navy-900);
+}
+
+.traffic-source-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--color-line-200);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.traffic-source-option.on {
+  border-color: var(--color-blue-500);
+  background: var(--color-blue-50);
+}
+
+.traffic-source-option input {
+  margin-top: 3px;
+  accent-color: var(--color-blue-500);
+}
+
+.traffic-source-option span {
+  display: grid;
+  gap: 2px;
+}
+
+.traffic-source-option b {
+  color: var(--color-navy-900);
+}
+
+.traffic-source-option small {
+  font-size: var(--text-sm);
+  color: var(--color-ink-500);
+}
+
+.traffic-source .field-hint.warn {
+  color: var(--color-warn-600);
+}
+
 /* Routing and traffic: truck profile sub-heading and the day picker. */
 .settings-subhead {
   margin: var(--s2) 0 0;

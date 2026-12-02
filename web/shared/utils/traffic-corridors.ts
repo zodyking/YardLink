@@ -568,3 +568,20 @@ export function bucketReadings(
       truckEtaSeconds: Math.round(b.truck / b.count),
     }))
 }
+
+/**
+ * Which live-traffic source the company uses for Corridor Watches, set by a
+ * dispatcher under Settings → Routing and traffic. CHOOSE lets whoever adds a
+ * corridor pick per route; SENSORS keeps everything on the free NYC DOT
+ * sensors (Google is never called); GOOGLE uses Google for every corridor.
+ */
+export type CorridorSourcePolicy = 'CHOOSE' | 'SENSORS' | 'GOOGLE'
+export const CORRIDOR_SOURCE_POLICIES: readonly CorridorSourcePolicy[] = ['CHOOSE', 'SENSORS', 'GOOGLE']
+
+/** The sources a new corridor may use under a policy. Google also needs a saved key. */
+export function allowedCorridorSources(policy: CorridorSourcePolicy, hasGoogleKey: boolean): { sensors: boolean, google: boolean } {
+  return {
+    sensors: policy !== 'GOOGLE',
+    google: policy !== 'SENSORS' && hasGoogleKey,
+  }
+}

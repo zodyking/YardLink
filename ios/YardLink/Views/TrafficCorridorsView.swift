@@ -413,7 +413,11 @@ struct TrafficCorridorsListView: View {
             }
         }
         .sheet(isPresented: $creating) {
-            NewCorridorView(googleReady: list?.googleReady ?? false) { _ in
+            NewCorridorView(
+                googleReady: list?.googleReady ?? false,
+                sensorsAllowed: list?.sensorsAllowed ?? true,
+                sensorsOnly: list?.trafficSource == "SENSORS"
+            ) { _ in
                 creating = false
                 Task { await load(silent: true) }
             }
@@ -429,7 +433,10 @@ struct TrafficCorridorsListView: View {
             if let lastUpdated = list.lastUpdated {
                 UpdatedLabel(date: lastUpdated, intervalMinutes: list.intervalMinutes)
             }
-            if !list.googleReady, list.corridors.contains(where: { $0.source == .google }) {
+            if list.trafficSource == "SENSORS", list.corridors.contains(where: { $0.source == .google }) {
+                Text("Your company uses the free NYC DOT sensors only, so corridors set up with Google no longer update.")
+                    .font(.caption).foregroundColor(Brand.warn)
+            } else if !list.googleReady, list.corridors.contains(where: { $0.source == .google }) {
                 Text("Google traffic checks are paused until a dispatcher adds a Google Maps key in Settings.")
                     .font(.caption).foregroundColor(Brand.warn)
             } else if !list.checkingNow {
@@ -1018,6 +1025,10 @@ struct NewCorridorView: View {
 
     /// Whether a Google key is saved, so Google can be offered as a source.
     var googleReady: Bool = true
+    /// False when the company uses Google only; the sensor option is hidden.
+    var sensorsAllowed: Bool = true
+    /// Google is shown unless the company uses sensors only (then it's hidden, not greyed).
+    var sensorsOnly: Bool = false
     var onSaved: (TrafficCorridorDetail) -> Void
 
     private enum Slot: Hashable { case origin, destination, via }
@@ -1038,7 +1049,8 @@ struct NewCorridorView: View {
     /// Set when the corridor saved but its return trip didn't; Save becomes Done.
     @State private var savedOnly: TrafficCorridorDetail?
 
-    private var sensorsOffered: Bool { (sensorCoverage ?? 0) > 0 }
+    private var sensorsOffered: Bool { sensorsAllowed && (sensorCoverage ?? 0) > 0 }
+    private var googleAllowedHere: Bool { !sensorsOnly }
 
     private var canSave: Bool {
         guard origin != nil, destination != nil, preview != nil, !saving else { return false }
@@ -1180,22 +1192,30 @@ struct NewCorridorView: View {
     private var sourcePicker: some View {
         Card {
             Text("Live traffic from").font(.footnote.weight(.semibold)).foregroundColor(Brand.muted)
-            sourceOption(
-                .sensors,
-                title: "NYC DOT sensors (free)",
-                detail: sensorsOffered
-                    ? "Sensors cover \(Int(((sensorCoverage ?? 0) * 100).rounded()))% of this route; the rest is timed at the truck's no-traffic pace. Updated about every 5 minutes. Includes 511NY incidents if your server has a key."
-                    : (sensorCoverage == nil ? "The sensor service isn't available on your server right now." : "No NYC DOT sensors lie along this route."),
-                enabled: sensorsOffered
-            )
-            sourceOption(
-                .google,
-                title: "Google Maps",
-                detail: googleReady
-                    ? "Live traffic for the whole route, checked on your company's schedule within Google's free allowance."
-                    : "Needs a Google Maps key in Settings on the web.",
-                enabled: googleReady
-            )
+            if sensorsAllowed {
+                sourceOption(
+                    .sensors,
+                    title: "NYC DOT sensors (free)",
+                    detail: sensorsOffered
+                        ? "Sensors cover \(Int(((sensorCoverage ?? 0) * 100).rounded()))% of this route; the rest is timed at the truck's no-traffic pace. Updated about every 5 minutes. Includes 511NY incidents if your server has a key."
+                        : (sensorCoverage == nil ? "The sensor service isn't available on your server right now." : "No NYC DOT sensors lie along this route."),
+                    enabled: sensorsOffered
+                )
+            }
+            if googleAllowedHere {
+                sourceOption(
+                    .google,
+                    title: "Google Maps",
+                    detail: googleReady
+                        ? "Live traffic for the whole route, checked on your company's schedule within Google's free allowance."
+                        : "Needs a Google Maps key in Settings on the web.",
+                    enabled: googleReady
+                )
+            }
+            if !sensorsAllowed && !googleReady {
+                Text("Your company uses Google for corridor traffic, but no Google Maps key is saved yet. A dispatcher can add it in Settings on the web.")
+                    .font(.caption).foregroundColor(Brand.warn)
+            }
         }
     }
 
@@ -1333,7 +1353,8 @@ struct NewCorridorView: View {
             preview = result.route
             sensorCoverage = result.sensorCoverage
             // Free sensors first when they cover a good share; otherwise Google if it's set up.
-            if (result.sensorCoverage ?? 0) >= 0.5 || (!googleReady && (result.sensorCoverage ?? 0) > 0) {
+            // (Settings may limit this to one source; googleReady is already false under "sensors only".)
+            if sensorsOffered && ((result.sensorCoverage ?? 0) >= 0.5 || !googleReady) {
                 source = .sensors
             } else if googleReady {
                 source = .google
