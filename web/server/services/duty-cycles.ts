@@ -135,7 +135,14 @@ export async function fileEventUnderCycle(tx: DbExecutor, input: CycleEventInput
       .update(containerEvents)
       .set({ dutyCycleId: cycle.id })
       .where(eq(containerEvents.id, input.eventId))
-    if (input.tripId) {
+    // A trip takes the cycle only if it is the trip's own: the active one,
+    // or a finished one this trip started or ended. A trailing event (a
+    // chassis detach, a correction) on a trip for a box whose last cycle ended
+    // long ago must not tie the new trip to that old cycle and its paperwork.
+    const tripsOwnCycle = step.attach === 'ACTIVE'
+      || cycle.status === 'ACTIVE'
+      || (input.tripId != null && (cycle.startTripId === input.tripId || cycle.endTripId === input.tripId))
+    if (input.tripId && tripsOwnCycle) {
       await tx
         .update(trips)
         .set({ dutyCycleId: cycle.id })

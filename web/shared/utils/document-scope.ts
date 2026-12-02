@@ -3,6 +3,15 @@
  * a photo taken on the pickup is still there after the drop-off, and a later
  * cycle of the same container starts with a clean slate. A chassis' files
  * stay with it only for as long as it was under this trip.
+ *
+ * Two things also start a clean slate:
+ * - A cycle that had already finished before the trip was created is not the
+ *   trip's, whatever it is linked to; the trip's own window applies.
+ * - A swap's loaded pickup is a new shipment. The box may have come to the
+ *   customer earlier in the same cycle (an import that was unloaded and
+ *   reloaded, or an empty dropped for loading), and that earlier paperwork
+ *   is not this load's. Files start again from the swap pickup, for it and
+ *   for the rest of the box's cycle.
  */
 export interface DocumentWindow {
   from: Date
@@ -24,10 +33,17 @@ interface WindowCycle {
 
 const ENDED = new Set(['DROPPED_OFF', 'COMPLETED', 'CANCELLED', 'EXCEPTION'])
 
-/** The container's service cycle if there is one, otherwise the trip alone. */
-export function containerWindow(trip: WindowTrip, cycle: WindowCycle | null): DocumentWindow {
-  if (cycle) return { from: cycle.startedAt, to: cycle.completedAt }
-  return tripWindow(trip)
+/**
+ * The container's service cycle if it is the trip's, otherwise the trip
+ * alone. `freshStart` is when the latest swap load pickup in the cycle (at or
+ * before this trip) began; files start there if it is later.
+ */
+export function containerWindow(trip: WindowTrip, cycle: WindowCycle | null, freshStart: Date | null = null): DocumentWindow {
+  const window = cycle && !(cycle.completedAt && cycle.completedAt < trip.createdAt)
+    ? { from: cycle.startedAt, to: cycle.completedAt }
+    : tripWindow(trip)
+  if (freshStart && freshStart > window.from) return { from: freshStart, to: window.to }
+  return window
 }
 
 /** From pickup (or creation) until the drop-off, still open while underway. */
