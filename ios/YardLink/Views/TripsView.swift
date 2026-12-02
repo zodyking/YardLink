@@ -228,6 +228,21 @@ struct TripsView: View {
 }
 
 /// Asks about a break between two trips, or shows the bobtail that explains it.
+/// Formatters for DayFold, kept outside it because it is generic.
+private enum DayFoldFormat {
+    static let weekday: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEE")
+        return formatter
+    }()
+
+    static let date: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+        return formatter
+    }()
+}
+
 /// An earlier day folded into one card: the weekday and date with its trip
 /// count, opening to show that day's cards. Folded each time the page opens.
 private struct DayFold<Content: View>: View {
@@ -236,18 +251,6 @@ private struct DayFold<Content: View>: View {
     @Binding var isOpen: Bool
     @ViewBuilder let content: () -> Content
 
-    private static let weekday: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("EEEE")
-        return formatter
-    }()
-
-    private static let date: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("MMMdyyyy")
-        return formatter
-    }()
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -255,10 +258,10 @@ private struct DayFold<Content: View>: View {
             } label: {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Self.weekday.string(from: day))
+                        Text(DayFoldFormat.weekday.string(from: day))
                             .font(.headline)
                             .foregroundColor(Brand.navy)
-                        Text(Self.date.string(from: day))
+                        Text(DayFoldFormat.date.string(from: day))
                             .font(.footnote)
                             .foregroundColor(Brand.muted)
                     }
