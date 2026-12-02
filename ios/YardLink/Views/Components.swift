@@ -440,11 +440,6 @@ struct ShipcsxCard: View {
     /// Runs a fresh check.
     let onRecheck: () -> Void
 
-    @Environment(\.openURL) private var openURL
-
-    /// Where reservations are made; the driver signs in there.
-    private static let shipcsxURL = URL(string: "https://next.shipcsx.com")!
-
     private var tint: Color { ShipcsxBadge.color(snapshot?.tone) }
 
     private var symbol: String {
@@ -456,9 +451,10 @@ struct ShipcsxCard: View {
         }
     }
 
-    /// A reservation is made on ShipCSX itself; everything else is a recheck.
-    private var needsReservation: Bool {
-        snapshot?.statusLabel.lowercased().contains("reservation") ?? false
+    /// One button that runs the check; its words follow the status.
+    private var actionTitle: String {
+        guard let snapshot else { return "Check CSX" }
+        return snapshot.statusLabel.lowercased().contains("reservation") ? "Add Reservation" : "Recheck"
     }
 
     var body: some View {
@@ -520,27 +516,11 @@ struct ShipcsxCard: View {
         .cardSurface()
     }
 
-    /// The next step: add the reservation on ShipCSX, or check again.
-    @ViewBuilder
     private var actions: some View {
-        if needsReservation {
-            HStack(spacing: 10) {
-                Button { openURL(Self.shipcsxURL) } label: {
-                    Label("Add Reservation", systemImage: "calendar.badge.plus")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                Button(action: onRecheck) {
-                    Label("Recheck", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .fixedSize()
-            }
-        } else {
-            Button(action: onRecheck) {
-                Label(snapshot == nil ? "Check CSX" : "Recheck", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(SecondaryButtonStyle())
+        Button(action: onRecheck) {
+            Label(actionTitle, systemImage: "arrow.clockwise")
         }
+        .buttonStyle(PrimaryButtonStyle())
     }
 
     private func chips(_ snapshot: ShipcsxSnapshot) -> [(symbol: String, text: String)] {
