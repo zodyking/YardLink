@@ -93,6 +93,7 @@ struct TripListItem: Decodable, Identifiable, Hashable {
     let destinationName: String?
 
     var isBareChassis: Bool { kind == "BARE_CHASSIS" }
+    var isBobtail: Bool { kind == "BOBTAIL" }
     var title: String {
         if let containerNumber, !containerNumber.isEmpty { return containerNumber }
         if let chassisNumber, !chassisNumber.isEmpty { return "Chassis \(chassisNumber)" }
