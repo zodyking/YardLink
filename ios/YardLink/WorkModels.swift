@@ -468,6 +468,22 @@ struct EquipmentHit: Decodable, Identifiable, Hashable {
 struct LocationList: Decodable {
     let items: [LocationListItem]
     let equipment: [EquipmentHit]?
+    /// Boxes on a live trip, listed under "In Transit". Not a real location.
+    let inTransit: [InTransitBox]?
+}
+
+/// A container riding on a live trip, between pickup and drop-off.
+struct InTransitBox: Decodable, Identifiable, Hashable {
+    let id: String
+    let number: String
+    let containerType: String?
+    let equipmentType: String?
+    let isLoaded: Bool?
+    let chassisNumber: String?
+    let tripId: String
+    let originName: String?
+    let destinationName: String?
+    let driverName: String?
 }
 
 struct LocationRecord: Decodable, Hashable {
@@ -575,6 +591,8 @@ struct LocationDetail: Decodable {
     let chassis: [SiteChassis]?
     let notes: [LocationNote]?
     let csxReleases: [CsxRelease]?
+    /// The latest ShipCSX check for each box on site.
+    let csxSnapshots: [ShipcsxSnapshot]?
 }
 
 /// Preformatted "Export list" text for a location — generated server-side
@@ -930,6 +948,8 @@ struct TimeCardEnvelope: Decodable {
 
 /// What ShipCSX said about a container the last time someone checked it.
 struct ShipcsxSnapshot: Decodable, Hashable {
+    /// Set on the snapshots a location page lists, to match them to boxes.
+    let containerId: String?
     let terminalName: String?
     let loadEmpty: String?
     let waybillDate: String?
@@ -972,6 +992,21 @@ struct ShipcsxSnapshot: Decodable, Hashable {
         }
         if status.contains("ready") || status == "in-gate" || status == "notified" { return .ready }
         return .unknown
+    }
+
+    /// A few words for a list row, coloured by how ready the box is: red with
+    /// no waybill yet, amber while something is needed, green once it can go.
+    /// Nothing when the check itself failed.
+    var listBadge: (text: String, tone: Tone)? {
+        let readiness = (inGateReadiness ?? "").trimmingCharacters(in: .whitespaces)
+        if error != nil && readiness.isEmpty { return nil }
+        let waybill = (waybillDate ?? "").trimmingCharacters(in: .whitespaces)
+        if waybill.isEmpty || waybill == "---" { return ("No waybill", .problem) }
+        let status = statusLabel.lowercased()
+        if status.contains("reservation") { return ("Reservation needed", .attention) }
+        if status.contains("in-gated") || status.contains("ingated") { return ("In-gated", .ready) }
+        if status.contains("ready") && !status.contains("not") { return ("Ready to in-gate", .ready) }
+        return (statusLabel, tone == .ready ? .ready : .attention)
     }
 
     /// Load or empty, as ShipCSX has it.

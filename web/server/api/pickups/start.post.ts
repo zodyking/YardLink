@@ -43,6 +43,6 @@ export default defineEventHandler(async (event) => {
 
   const db = useDb()
   const result = await startPickup(db, auth, body)
-  await syncTodayTimeCardQuietly(db, auth, result.trip.createdAt)
+  afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, result.trip.createdAt))
   return result
 })

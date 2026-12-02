@@ -39,10 +39,12 @@ export default defineEventHandler(async (event) => {
 
   const result = await recordManualTrip(db, auth, body)
 
-  await syncTodayTimeCardQuietly(db, auth, body.pickedUpAt)
-  if (body.droppedOffAt.getTime() !== body.pickedUpAt.getTime()) {
-    await syncTodayTimeCardQuietly(db, auth, body.droppedOffAt)
-  }
+  afterResponse(event, 'time-card', async () => {
+    await syncTodayTimeCardQuietly(db, auth, body.pickedUpAt)
+    if (body.droppedOffAt.getTime() !== body.pickedUpAt.getTime()) {
+      await syncTodayTimeCardQuietly(db, auth, body.droppedOffAt)
+    }
+  })
 
   return result
 })

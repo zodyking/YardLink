@@ -7,6 +7,7 @@ struct LocationsView: View {
 
     @State private var items: [LocationListItem] = []
     @State private var hits: [EquipmentHit] = []
+    @State private var inTransit: [InTransitBox] = []
     @State private var addingLocation = false
     @State private var query = ""
     @State private var loading = true
@@ -79,6 +80,14 @@ struct LocationsView: View {
                         }
                     }
 
+                    if query.isEmpty && !items.isEmpty {
+                        SectionTitle(text: "In Transit")
+                        NavigationLink(value: InTransitRoute(boxes: inTransit)) {
+                            InTransitRow(count: inTransit.count)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     let other = items.filter { $0.isUncategorized ?? false }
                     if !other.isEmpty {
                         SectionTitle(text: "Uncategorized")
@@ -104,6 +113,9 @@ struct LocationsView: View {
             .sheet(isPresented: $addingLocation) {
                 LocationFormView { Task { await load() } }
                     .sheetChrome()
+            }
+            .navigationDestination(for: InTransitRoute.self) { route in
+                InTransitView(boxes: route.boxes)
             }
             .navigationDestination(for: LocationListItem.self) { item in
                 LocationDetailView(locationId: item.id, title: item.name)
@@ -136,6 +148,7 @@ struct LocationsView: View {
             if Task.isCancelled { return }
             items = list.items
             hits = list.equipment ?? []
+            inTransit = list.inTransit ?? []
             errorMessage = nil
         } catch {
             if Task.isCancelled { return }
@@ -156,6 +169,96 @@ struct EquipmentRoute: Hashable {
         } else {
             ContainerDetailView(containerId: id)
         }
+    }
+}
+
+/// Opens the In Transit list with the boxes loaded alongside the locations.
+private struct InTransitRoute: Hashable {
+    let boxes: [InTransitBox]
+}
+
+/// The In Transit entry, shaped like a location row but not a location.
+private struct InTransitRow: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "truck.box.fill")
+                .font(.title3)
+                .foregroundColor(Brand.linkBlue)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("In Transit")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(Brand.navy)
+                Text("Containers on a trip right now")
+                    .font(.footnote)
+                    .foregroundColor(Brand.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(count)")
+                    .font(.headline)
+                    .foregroundColor(Brand.navy)
+                Text("moving")
+                    .font(.caption2)
+                    .foregroundColor(Brand.muted)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Every container between pickup and drop-off, with where it is headed.
+private struct InTransitView: View {
+    let boxes: [InTransitBox]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SectionTitle(text: "Containers in transit (\(boxes.count))")
+                if boxes.isEmpty {
+                    Card { Text("Nothing is on a trip right now.").font(.subheadline).foregroundColor(Brand.muted) }
+                } else {
+                    Card {
+                        ForEach(boxes) { box in
+                            NavigationLink(value: EquipmentRoute(kind: "CONTAINER", id: box.id)) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        EquipmentNumber(text: Marking.formatContainer(box.number), font: .system(.body, design: .monospaced), label: "Container", copyOnTap: false, kind: .container)
+                                        Text("\(box.originName ?? "—") → \(box.destinationName ?? "No drop-off set")")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundColor(Brand.ink)
+                                            .lineLimit(1)
+                                        Text([
+                                            box.driverName,
+                                            Words.line(box.containerType),
+                                            box.isLoaded.map { $0 ? "Loaded" : "Empty" },
+                                            box.chassisNumber.map { "Chassis \($0)" },
+                                        ].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.footnote)
+                                            .foregroundColor(Brand.muted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundColor(Brand.muted)
+                                }
+                                .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .screenBackground()
+        .navigationTitle("In Transit")
+        .navigationBarTitleDisplayMode(.inline)
+        .lightBar()
     }
 }
 
@@ -382,6 +485,12 @@ struct LocationDetailView: View {
     private func equipment(_ detail: LocationDetail) -> some View {
         let boxes = detail.containers ?? []
         let chassis = detail.chassis ?? []
+        // ShipCSX matters where boxes wait to go to or come from the rail yard.
+        let showsCsx = ["CUSTOMER", "RAIL_TERMINAL", "COMPANY_YARD"].contains(detail.location.type ?? "")
+        let csx = Dictionary(
+            (detail.csxSnapshots ?? []).compactMap { snapshot in snapshot.containerId.map { ($0, snapshot) } },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         SectionTitle(text: "Containers on site (\(boxes.count))")
         if boxes.isEmpty {
@@ -392,7 +501,14 @@ struct LocationDetailView: View {
                     NavigationLink(value: EquipmentRoute(kind: "CONTAINER", id: box.id)) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                EquipmentNumber(text: Marking.formatContainer(box.number), font: .system(.body, design: .monospaced), label: "Container", copyOnTap: false, kind: .container)
+                                HStack(spacing: 8) {
+                                    EquipmentNumber(text: Marking.formatContainer(box.number), font: .system(.body, design: .monospaced), label: "Container", copyOnTap: false, kind: .container)
+                                        .lineLimit(1)
+                                        .layoutPriority(1)
+                                    if showsCsx, let badge = csx[box.id]?.listBadge {
+                                        ShipcsxBadge(text: badge.text, tone: badge.tone)
+                                    }
+                                }
                                 Text([
                                     Words.line(box.containerType),
                                     Words.size(box.equipmentType),

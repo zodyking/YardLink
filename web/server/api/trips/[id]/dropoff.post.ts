@@ -30,12 +30,10 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
   const db = useDb()
   const result = await completeDropoff(db, auth, { ...body, tripId })
-  try {
-    const timezone = await companyTimezone(db, auth.companyId)
-    const workDate = calendarDateInZone(
-      result.trip.droppedOffAt ?? result.trip.completedAt ?? result.trip.createdAt,
-      timezone,
-    )
+  // Linking tasks and the time card can wait until the driver has the answer.
+  const at = result.trip.droppedOffAt ?? result.trip.completedAt ?? result.trip.createdAt
+  afterResponse(event, 'tasks', async () => {
+    const workDate = calendarDateInZone(at, await companyTimezone(db, auth.companyId))
     await attachOpenTasksToTrip(db, {
       companyId: auth.companyId,
       driverId: auth.driverId,
@@ -43,14 +41,7 @@ export default defineEventHandler(async (event) => {
       workDate,
       kinds: ['DROPOFF', 'LOAD', 'EMPTY', 'WORK', 'NOTE'],
     })
-  }
-  catch (error) {
-    console.warn('[tasks] could not attach dispatch tasks after drop-off', error)
-  }
-  await syncTodayTimeCardQuietly(
-    db,
-    auth,
-    result.trip.droppedOffAt ?? result.trip.completedAt ?? result.trip.createdAt,
-  )
+  })
+  afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, at))
   return result
 })

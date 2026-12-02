@@ -33,6 +33,11 @@ final class PickupFlow: ObservableObject {
     // MARK: Answers
 
     @Published private(set) var step: Step
+    /// Kept across retries of the same tap; see RetryKey.
+    private var startKey = RetryKey()
+    private var attachKey = RetryKey()
+    private var confirmKey = RetryKey()
+    private var cancelKey = RetryKey()
     @Published private(set) var kind: String?
     @Published private(set) var originId: String?
     @Published private(set) var originName = ""
@@ -675,7 +680,7 @@ final class PickupFlow: ObservableObject {
         defer { submitting = false }
         do {
             let result: TripEnvelope = try await api.post("/api/pickups/start", body: StartBody(
-                eventId: UUID().uuidString.lowercased(),
+                eventId: startKey.next(),
                 kind: kind,
                 originLocationId: originId,
                 swapOfTripId: swapOfTripId,
@@ -685,8 +690,10 @@ final class PickupFlow: ObservableObject {
                 equipmentType: isBareChassis ? nil : equipmentType,
                 gps: await LocationFix.shared.current()
             ))
+            startKey.settle()
             tripId = result.trip.id
         } catch {
+            startKey.settle(error)
             // The server names the trip already in progress so it can be
             // picked up again and not opened twice.
             if let apiError = error as? APIError, apiError.status == 409, let resumeId = apiError.details["tripId"] {
@@ -753,16 +760,19 @@ final class PickupFlow: ObservableObject {
             defer { submitting = false }
             do {
                 let _: OkResult = try await api.post("/api/trips/\(attachTripId)/attach-container", body: AttachBody(
-                    eventId: UUID().uuidString.lowercased(),
+                    eventId: attachKey.next(),
                     containerNumber: number,
                     containerType: containerType,
                     equipmentType: equipmentType,
                     isLoaded: loaded,
                     sealNumber: loaded ? seal : nil
                 ))
-                await savePhoto(to: attachTripId)
+                attachKey.settle()
                 finished = true
+                // The photo files itself; the driver does not wait on the upload.
+                Task { await savePhoto(to: attachTripId) }
             } catch {
+                attachKey.settle(error)
                 errorMessage = model.handle(error)
             }
             return
@@ -775,7 +785,7 @@ final class PickupFlow: ObservableObject {
         let note = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let _: OkResult = try await api.post("/api/trips/\(tripId)/confirm", body: ConfirmBody(
-                eventId: UUID().uuidString.lowercased(),
+                eventId: confirmKey.next(),
                 chassisId: chassisId,
                 destinationLocationId: destinationId,
                 isLoaded: loaded,
@@ -783,9 +793,11 @@ final class PickupFlow: ObservableObject {
                 notes: note.isEmpty ? nil : note,
                 gps: await LocationFix.shared.current()
             ))
-            await savePhoto(to: tripId)
+            confirmKey.settle()
             finished = true
+            Task { await savePhoto(to: tripId) }
         } catch {
+            confirmKey.settle(error)
             errorMessage = model.handle(error)
         }
     }
@@ -820,10 +832,12 @@ final class PickupFlow: ObservableObject {
             defer { submitting = false }
             do {
                 let _: OkResult = try await api.post("/api/trips/\(tripId)/cancel", body: CancelBody(
-                    eventId: UUID().uuidString.lowercased(),
+                    eventId: cancelKey.next(),
                     reason: isSwap ? "Driver cancelled the swap pickup." : "Driver cancelled before confirming."
                 ))
+                cancelKey.settle()
             } catch {
+                cancelKey.settle(error)
                 errorMessage = model.handle(error)
                 return
             }

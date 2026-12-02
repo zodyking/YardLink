@@ -233,3 +233,23 @@ final class APIClient {
         throw APIError(status: http.statusCode, message: message, flags: flags, details: details)
     }
 }
+
+/// One idempotency key per action, kept when an attempt's answer was lost
+/// (no signal, a timeout, a server hiccup) so the retry is the same event and
+/// the server replays what it already saved instead of refusing a duplicate.
+/// A clear answer, success or a refusal, starts the next attempt fresh.
+struct RetryKey {
+    private var pending: String?
+
+    mutating func next() -> String {
+        if let pending { return pending }
+        let key = UUID().uuidString.lowercased()
+        pending = key
+        return key
+    }
+
+    mutating func settle(_ error: Error? = nil) {
+        if let apiError = error as? APIError, apiError.status == 0 || apiError.status >= 500 { return }
+        pending = nil
+    }
+}

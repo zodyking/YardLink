@@ -20,6 +20,6 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
   const db = useDb()
   const result = await cancelPickup(db, auth, { ...body, tripId })
-  await syncTodayTimeCardQuietly(db, auth)
+  afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth))
   return result
 })

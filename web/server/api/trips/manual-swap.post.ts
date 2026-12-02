@@ -73,9 +73,11 @@ export default defineEventHandler(async (event) => {
     },
   })
 
-  for (const at of [body.empty.pickedUpAt, body.swappedAt, body.load.droppedOffAt]) {
-    await syncTodayTimeCardQuietly(db, auth, at)
-  }
+  afterResponse(event, 'time-card', async () => {
+    for (const at of [body.empty.pickedUpAt, body.swappedAt, body.load.droppedOffAt]) {
+      await syncTodayTimeCardQuietly(db, auth, at)
+    }
+  })
 
   return result
 })

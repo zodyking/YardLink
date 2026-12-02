@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
-import { containers, chassis, locations } from '../../database/schema'
+import { containers, chassis, drivers, locations, trips, users } from '../../database/schema'
 import { requireAuth } from '../../utils/session'
 import { countContainersByType, emptyTypeCounts, LOCATION_TYPES } from '#shared/utils/domain'
 import { equipmentSearchNeedle } from '#shared/utils/location-search'
@@ -179,8 +180,49 @@ export default defineEventHandler(async (event) => {
     }
   })
 
-  return { items, equipment: equipmentHits }
+  return {
+    items,
+    equipment: equipmentHits,
+    inTransit: query.q || query.type ? [] : await loadInTransit(db, auth.companyId),
+  }
 })
+
+/**
+ * Boxes riding on a live trip after pickup. They have no location until they
+ * are dropped, so the list shows them under a made-up "In Transit" heading;
+ * nothing here is a location or is written to history.
+ */
+async function loadInTransit(db: ReturnType<typeof useDb>, companyId: string) {
+  const from = alias(locations, 'transit_from')
+  const to = alias(locations, 'transit_to')
+  return db
+    .select({
+      id: containers.id,
+      number: containers.number,
+      containerType: containers.containerType,
+      equipmentType: containers.equipmentType,
+      isLoaded: containers.isLoaded,
+      chassisNumber: chassis.number,
+      tripId: trips.id,
+      originName: from.name,
+      destinationName: to.name,
+      driverName: sql<string | null>`nullif(trim(concat(${users.firstName}, ' ', ${users.lastName})), '')`,
+    })
+    .from(trips)
+    .innerJoin(containers, eq(containers.id, trips.containerId))
+    .leftJoin(chassis, eq(chassis.id, containers.currentChassisId))
+    .leftJoin(from, eq(from.id, trips.originLocationId))
+    .leftJoin(to, eq(to.id, trips.destinationLocationId))
+    .leftJoin(drivers, eq(drivers.id, trips.driverId))
+    .leftJoin(users, eq(users.id, drivers.userId))
+    .where(and(
+      eq(trips.companyId, companyId),
+      inArray(trips.status, ['IN_TRANSIT', 'DROPOFF_IN_PROGRESS']),
+      isNull(containers.currentLocationId),
+      isNull(containers.deletedAt),
+    ))
+    .orderBy(containers.numberNormalized)
+}
 
 type LocationEquipmentHit = {
   kind: 'CONTAINER' | 'CHASSIS'

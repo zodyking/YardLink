@@ -20,6 +20,6 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
   const db = useDb()
   const trip = await startBobtail(db, auth, body)
-  await syncTodayTimeCardQuietly(db, auth, trip.createdAt)
+  afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, trip.createdAt))
   return { ok: true, trip }
 })

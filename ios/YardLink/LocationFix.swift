@@ -24,7 +24,15 @@ final class LocationFix: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
     }
 
-    func current(timeoutSeconds: Double = 6) async -> GpsFix? {
+    /// A position from the last minute is used as is, so a tap never waits on
+    /// the GPS when the phone already knows where it is. Otherwise a fresh
+    /// fix is asked for, giving up after `timeoutSeconds`.
+    func current(timeoutSeconds: Double = 3) async -> GpsFix? {
+        if let recent = manager.location,
+           -recent.timestamp.timeIntervalSinceNow < 60,
+           (0...100).contains(recent.horizontalAccuracy) {
+            return Self.fix(recent)
+        }
         switch manager.authorizationStatus {
         case .denied, .restricted:
             return nil
@@ -70,14 +78,16 @@ final class LocationFix: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let fix = locations.last.map { location in
-            GpsFix(
-                latitude: location.coordinate.latitude,
-                longitude: location.coordinate.longitude,
-                accuracyMeters: location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil
-            )
-        }
+        let fix = locations.last.map(Self.fix)
         Task { @MainActor in self.finish(fix) }
+    }
+
+    private nonisolated static func fix(_ location: CLLocation) -> GpsFix {
+        GpsFix(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            accuracyMeters: location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil
+        )
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

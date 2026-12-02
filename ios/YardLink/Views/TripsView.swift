@@ -216,7 +216,7 @@ private struct GapCard: View {
             HStack {
                 Label(isBobtail ? "Bobtail" : "Missing trip", systemImage: isBobtail ? "box.truck" : "questionmark.circle.fill")
                     .font(.subheadline.weight(.bold))
-                    .foregroundColor(isBobtail ? Brand.ink : Brand.warn)
+                    .foregroundColor(isBobtail ? Brand.navy : Brand.warn)
                 Spacer()
                 if isBobtail {
                     Menu {
@@ -249,12 +249,27 @@ private struct GapCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background((isBobtail ? Brand.mist : Brand.warn.opacity(0.08)))
-        .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Brand.radius, style: .continuous)
-                .stroke(isBobtail ? Brand.line : Brand.warn.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-        )
+        .modifier(GapSurface(isBobtail: isBobtail))
+    }
+}
+
+/// A confirmed bobtail is a plain white card like any trip; an open question
+/// stays amber and dashed so it stands out.
+private struct GapSurface: ViewModifier {
+    let isBobtail: Bool
+
+    func body(content: Content) -> some View {
+        if isBobtail {
+            content.cardSurface()
+        } else {
+            content
+                .background(Brand.warn.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Brand.radius, style: .continuous)
+                        .stroke(Brand.warn.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                )
+        }
     }
 }
 
@@ -396,7 +411,7 @@ private struct TripRow: View {
     /// One scannable line instead of a row of unseparated words.
     private var facts: String {
         var items: [String] = []
-        if trip.kind == "BOBTAIL" { return "Bobtail · tractor only" }
+        if trip.isBobtail { return "Tractor only" }
         if !trip.isBareChassis { items.append((trip.isLoaded ?? false) ? "Loaded" : "Empty") }
         if let line = Words.line(trip.containerType) { items.append(line) }
         if let chassis = trip.chassisNumber, !chassis.isEmpty, !trip.isBareChassis { items.append("On \(chassis)") }
@@ -407,14 +422,21 @@ private struct TripRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                EquipmentNumber(
-                    text: title,
-                    font: .system(.subheadline, design: .monospaced),
-                    label: trip.containerNumber?.isEmpty == false ? "Container" : nil,
-                    copyOnTap: false,
-                    kind: trip.containerNumber?.isEmpty == false ? .container : .plain
-                )
-                .lineLimit(1)
+                if trip.isBobtail {
+                    // Same heading as a bobtail between two trips, not a bare "Trip".
+                    Label("Bobtail", systemImage: "box.truck")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(Brand.navy)
+                } else {
+                    EquipmentNumber(
+                        text: title,
+                        font: .system(.subheadline, design: .monospaced),
+                        label: trip.containerNumber?.isEmpty == false ? "Container" : nil,
+                        copyOnTap: false,
+                        kind: trip.containerNumber?.isEmpty == false ? .container : .plain
+                    )
+                    .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 StatusPill(text: Words.tripStatus(trip.status), color: tripStatusColor(trip.status))
             }
@@ -489,6 +511,9 @@ struct TripDetailView: View {
     @State private var confirmingDelete = false
     @State private var confirmingUnswap = false
     @State private var working = false
+    /// Kept across retries of the same tap; see RetryKey.
+    @State private var stepKeys: [String: RetryKey] = [:]
+    @State private var cancelKey = RetryKey()
 
     private enum TripSheet: String, Identifiable {
         case arrive, destination, seal, update, documents, editNotes, editCustomer
@@ -765,11 +790,13 @@ struct TripDetailView: View {
         defer { working = false }
         do {
             let _: OkResult = try await api.post("/api/trips/\(tripId)/\(step.path)", body: StepBody(
-                eventId: UUID().uuidString.lowercased(),
+                eventId: stepKeys[step.path, default: RetryKey()].next(),
                 gps: await LocationFix.shared.current()
             ))
+            stepKeys[step.path, default: RetryKey()].settle()
             changed()
         } catch {
+            stepKeys[step.path, default: RetryKey()].settle(error)
             errorMessage = model.handle(error)
         }
     }
@@ -780,10 +807,12 @@ struct TripDetailView: View {
         defer { working = false }
         do {
             // The id makes a retry on a weak signal count once.
-            let _: OkResult = try await api.post("/api/trips/\(tripId)/cancel", body: CancelBody(eventId: UUID().uuidString.lowercased()))
+            let _: OkResult = try await api.post("/api/trips/\(tripId)/cancel", body: CancelBody(eventId: cancelKey.next()))
+            cancelKey.settle()
             onChanged()
             await load()
         } catch {
+            cancelKey.settle(error)
             errorMessage = model.handle(error)
         }
     }

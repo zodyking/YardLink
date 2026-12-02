@@ -22,6 +22,6 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
   const db = useDb()
   const trip = await dispatchTrip(db, auth, { ...body, tripId })
-  await syncTodayTimeCardQuietly(db, auth, new Date())
+  afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, new Date()))
   return { ok: true, trip }
 })

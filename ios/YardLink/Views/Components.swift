@@ -426,14 +426,7 @@ struct ActionTile: View {
 struct ShipcsxCard: View {
     let snapshot: ShipcsxSnapshot?
 
-    private var tint: Color {
-        switch snapshot?.tone {
-        case .ready: return Brand.ok
-        case .attention: return Brand.warn
-        case .problem: return Brand.danger
-        default: return Brand.muted
-        }
-    }
+    private var tint: Color { ShipcsxBadge.color(snapshot?.tone) }
 
     private var symbol: String {
         switch snapshot?.tone {
@@ -530,5 +523,32 @@ struct ShipcsxCard: View {
         if let checkedAt = snapshot.checkedAt { parts.append("Checked \(Format.dateTime(checkedAt))") }
         if let asOf = snapshot.asOf { parts.append("CSX as of \(asOf)") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A container's ShipCSX status as a small coloured capsule, for list rows.
+struct ShipcsxBadge: View {
+    let text: String
+    let tone: ShipcsxSnapshot.Tone
+
+    static func color(_ tone: ShipcsxSnapshot.Tone?) -> Color {
+        switch tone {
+        case .ready: return Brand.ok
+        case .attention: return Brand.warn
+        case .problem: return Brand.danger
+        default: return Brand.muted
+        }
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.bold))
+            .foregroundColor(Self.color(tone))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Self.color(tone).opacity(0.12))
+            .clipShape(Capsule())
+            .accessibilityLabel("ShipCSX: \(text)")
     }
 }

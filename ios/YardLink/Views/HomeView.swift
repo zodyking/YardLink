@@ -20,6 +20,9 @@ struct HomeView: View {
     @State private var cancelling = false
     /// Start Trip or Arrive is being sent.
     @State private var stepping = false
+    /// Kept across retries of the same tap; see RetryKey.
+    @State private var stepKeys: [String: RetryKey] = [:]
+    @State private var cancelKey = RetryKey()
     @ObservedObject private var push = PushCenter.shared
     @ObservedObject private var arrivals = ArrivalWatch.shared
     @ObservedObject private var rootTap = TabRootTap.shared
@@ -715,11 +718,13 @@ struct HomeView: View {
         defer { stepping = false }
         do {
             let _: OkResult = try await api.post(path, body: StepPayload(
-                eventId: UUID().uuidString.lowercased(),
+                eventId: stepKeys[path, default: RetryKey()].next(),
                 gps: await LocationFix.shared.current()
             ))
+            stepKeys[path, default: RetryKey()].settle()
             await load()
         } catch {
+            stepKeys[path, default: RetryKey()].settle(error)
             errorMessage = model.handle(error)
         }
     }
@@ -737,11 +742,13 @@ struct HomeView: View {
         defer { cancelling = false }
         do {
             let _: OkResult = try await api.post("/api/trips/\(target.trip.id)/cancel", body: CancelPayload(
-                eventId: UUID().uuidString.lowercased(),
+                eventId: cancelKey.next(),
                 reason: inSwap ? "Driver cancelled the swap pickup from Home." : "Driver cancelled from Home."
             ))
+            cancelKey.settle()
             await load()
         } catch {
+            cancelKey.settle(error)
             errorMessage = model.handle(error)
         }
     }
