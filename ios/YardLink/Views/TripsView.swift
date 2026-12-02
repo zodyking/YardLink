@@ -35,7 +35,10 @@ struct TripsView: View {
                 }
                 .buttonStyle(.plain)
             case .swap(let empty, let load):
-                SwapRow(empty: empty, load: load)
+                NavigationLink(value: SwapPair(empty: empty, load: load)) {
+                    SwapRow(empty: empty, load: load)
+                }
+                .buttonStyle(.plain)
             }
             // Newest first, so the break between a trip and the one
             // before it sits underneath: older drop-off → this pickup.
@@ -145,6 +148,9 @@ struct TripsView: View {
             .brandScreen()
             .navigationDestination(for: TripListItem.self) { trip in
                 TripDetailView(tripId: trip.id, onChanged: { Task { await load() } })
+            }
+            .navigationDestination(for: SwapPair.self) { pair in
+                SwapDetailView(pair: pair, onChanged: { Task { await load() } })
             }
             .navigationDestination(isPresented: $showingFuelReceipts) {
                 FuelReceiptsView()
@@ -408,9 +414,15 @@ private enum TripEntry: Identifiable {
     }
 }
 
+/// The two halves of a customer swap, as one thing to open.
+private struct SwapPair: Hashable {
+    let empty: TripListItem
+    let load: TripListItem
+}
+
 /// What changed hands at a customer swap: the empty dropped and the load
-/// picked up. The drives in and out have their own cards; each line here
-/// opens its trip.
+/// picked up. The drives in and out have their own cards; tapping this opens
+/// both halves together.
 private struct SwapRow: View {
     let empty: TripListItem
     let load: TripListItem
@@ -423,15 +435,15 @@ private struct SwapRow: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundColor(Brand.navy)
                 .lineLimit(1)
-            NavigationLink(value: empty) {
-                half(empty, verb: "Dropped", symbol: "arrow.down.circle.fill")
-            }
-            .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .trailing) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(Brand.muted.opacity(0.5))
+                }
+            half(empty, verb: "Dropped", symbol: "arrow.down.circle.fill")
             Divider()
-            NavigationLink(value: load) {
-                half(load, verb: "Picked up", symbol: "arrow.up.circle.fill")
-            }
-            .buttonStyle(.plain)
+            half(load, verb: "Picked up", symbol: "arrow.up.circle.fill")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -463,11 +475,7 @@ private struct SwapRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.bold))
-                .foregroundColor(Brand.muted.opacity(0.5))
         }
-        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
@@ -1233,5 +1241,210 @@ struct DayPickerCalendar: View {
 
     private func step(_ months: Int) {
         if let next = calendar.date(byAdding: .month, value: months, to: month) { month = next }
+    }
+}
+
+/// A customer swap opened as one: the empty left behind and the load taken,
+/// with one update to dispatch that reads as a swap. Each half still opens
+/// on its own for anything that only applies to that trip.
+private struct SwapDetailView: View {
+    @EnvironmentObject private var model: AppModel
+    let pair: SwapPair
+    var onChanged: () -> Void = {}
+
+    @State private var dropped: TripDetail?
+    @State private var picked: TripDetail?
+    @State private var loading = true
+    @State private var errorMessage: String?
+    @State private var sheet: SwapSheet?
+    @State private var confirmingUnswap = false
+    @State private var working = false
+    @Environment(\.dismiss) private var dismiss
+
+    private enum SwapSheet: String, Identifiable {
+        case update, droppedDocuments, pickedDocuments
+
+        var id: String { rawValue }
+    }
+
+    private var place: String { pair.load.originName ?? pair.empty.destinationName ?? "Customer" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let errorMessage { ErrorBanner(message: errorMessage) }
+
+                if let dropped, let picked {
+                    Label("Swap at \(place)", systemImage: "arrow.left.arrow.right")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(Brand.navy)
+
+                    SectionTitle(text: "Dropped")
+                    half(dropped)
+                    SectionTitle(text: "Picked up")
+                    half(picked)
+                    actions(dropped: dropped, picked: picked)
+                    history(dropped: dropped, picked: picked)
+                } else if loading {
+                    ProgressView("Loading swap…").frame(maxWidth: .infinity, minHeight: 200)
+                }
+            }
+            .padding(16)
+        }
+        .screenBackground()
+        .navigationTitle("Swap")
+        .navigationBarTitleDisplayMode(.inline)
+        .lightBar()
+        .refreshable { await load() }
+        .task { await load() }
+        .sheet(item: $sheet) { sheet in
+            Group {
+                if let dropped, let picked {
+                    switch sheet {
+                    case .update:
+                        SendUpdateSheet(trip: TripUpdateFields(picked), swapDropped: TripUpdateFields(dropped))
+                    case .droppedDocuments:
+                        DocumentsSheet(scope: .trip(dropped.trip.id), containerNumber: dropped.container?.number, chassisNumber: dropped.chassis?.number)
+                    case .pickedDocuments:
+                        DocumentsSheet(scope: .trip(picked.trip.id), containerNumber: picked.container?.number, chassisNumber: picked.chassis?.number)
+                    }
+                }
+            }
+            .sheetChrome()
+        }
+        .confirmPrompt(
+            "Remove the swap tag?",
+            message: "This clears the swap pairing on both trips. They stay in your history as separate trips.",
+            isPresented: $confirmingUnswap,
+            cancelLabel: "Keep as Swap",
+            actions: [.destructive("Not a Swap") { Task { await unswap() } }]
+        )
+    }
+
+    private func half(_ detail: TripDetail) -> some View {
+        let trip = detail.trip
+        return TripCard(
+            content: TripCard.Content(
+                status: trip.status,
+                isBareChassis: false,
+                containerNumber: detail.container?.number,
+                chassisNumber: detail.chassis?.number,
+                equipmentType: detail.container?.equipmentType,
+                containerType: detail.container?.containerType,
+                isLoaded: trip.isLoaded ?? false,
+                sealNumber: trip.sealNumber,
+                originName: detail.origin?.name,
+                destinationName: detail.destination?.name,
+                isBobtail: false,
+                startedAt: trip.dispatchedAt,
+                arrivedAt: trip.arrivedAt
+            ),
+            onChangeDropoff: nil,
+            onEditSeal: nil
+        )
+    }
+
+    @ViewBuilder
+    private func actions(dropped: TripDetail, picked: TripDetail) -> some View {
+        SectionTitle(text: "Actions")
+        Card {
+            ActionRow(icon: "paperplane.fill", title: "Send Swap Update") { sheet = .update }
+            Divider()
+            ActionRow(icon: "doc.text.fill", title: "Documents · Dropped") { sheet = .droppedDocuments }
+            Divider()
+            ActionRow(icon: "doc.text.fill", title: "Documents · Picked up") { sheet = .pickedDocuments }
+            Divider()
+            NavigationLink(value: pair.empty) {
+                rowLabel(icon: "arrow.down.circle", title: "Open the Dropped Trip")
+            }
+            .buttonStyle(.plain)
+            Divider()
+            NavigationLink(value: pair.load) {
+                rowLabel(icon: "arrow.up.circle", title: "Open the Picked-up Trip")
+            }
+            .buttonStyle(.plain)
+            Divider()
+            ActionRow(icon: "arrow.left.arrow.right.circle", title: "Not a Swap", disabled: working) {
+                confirmingUnswap = true
+            }
+        }
+    }
+
+    private func rowLabel(icon: String, title: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(Brand.linkBlue)
+                .frame(width: 22)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(Brand.navy)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.bold))
+                .foregroundColor(Brand.muted.opacity(0.5))
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func history(dropped: TripDetail, picked: TripDetail) -> some View {
+        let events = ((dropped.timeline ?? []) + (picked.timeline ?? [])).sorted { ($0.occurredAt ?? .distantPast) < ($1.occurredAt ?? .distantPast) }
+        if !events.isEmpty {
+            SectionTitle(text: "History")
+            Card {
+                ForEach(events) { event in
+                    TimelineRow(
+                        symbol: Words.eventSymbol(event.eventType),
+                        title: Words.event(event),
+                        lines: Self.lines(for: event),
+                        date: event.occurredAt
+                    )
+                }
+            }
+        }
+    }
+
+    private static func lines(for event: TripEvent) -> [String] {
+        var out: [String] = []
+        if let place = event.locationName { out.append("At \(place)") }
+        if let actor = event.actorName { out.append("By \(actor)") }
+        if let chassis = event.chassisNumber { out.append("Chassis \(chassis)") }
+        if let notes = event.notes { out.append(notes) }
+        return out.filter { !$0.isEmpty }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            async let first: TripDetail = api.get("/api/trips/\(pair.empty.id)")
+            async let second: TripDetail = api.get("/api/trips/\(pair.load.id)")
+            let (empty, load) = try await (first, second)
+            dropped = empty
+            picked = load
+            errorMessage = nil
+        } catch {
+            errorMessage = model.handle(error)
+        }
+        loading = false
+    }
+
+    private struct UnswapBody: Encodable {
+        let unswap = true
+    }
+
+    /// Either half clears both: the server unpairs the two trips together.
+    private func unswap() async {
+        guard let api = model.api else { return }
+        working = true
+        defer { working = false }
+        do {
+            let _: OkResult = try await api.patch("/api/trips/\(pair.load.id)", body: UnswapBody())
+            onChanged()
+            dismiss()
+        } catch {
+            errorMessage = model.handle(error)
+        }
     }
 }
