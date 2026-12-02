@@ -18,6 +18,14 @@
 #   yardlink-data     photos, documents and the saved database address
 #   yardlink-secrets  generated passwords
 #   yardlink-db       the built-in database (unused with an external one)
+#   yardlink-valhalla truck-routing map tiles (rebuildable; no need to back up)
+#
+# Valhalla (truck routing for Corridor Watches) downloads OpenStreetMap data
+# for New York, New Jersey, Connecticut and Pennsylvania on its first start
+# and builds routing tiles from it. That takes 30–90 minutes and about 6–8 GB
+# of memory once; later starts reuse the tiles. To cover other states, set
+# VALHALLA_TILE_URLS in Dokploy's Environment tab to Geofabrik .osm.pbf
+# links (space-separated) and redeploy with force_rebuild.
 
 name: yardlink
 
@@ -81,7 +89,26 @@ services:
       - yardlink-data:/data
       - yardlink-secrets:/run/yardlink:ro
 
+  # Self-hosted truck routing. Only the app talks to it, so it is not published.
+  # The app starts without it; Settings shows when its tiles are ready.
+  valhalla:
+    image: ghcr.io/nilsnolde/docker-valhalla/valhalla:latest
+    restart: unless-stopped
+    environment:
+      tile_urls: ${VALHALLA_TILE_URLS:-https://download.geofabrik.de/north-america/us/new-york-latest.osm.pbf https://download.geofabrik.de/north-america/us/new-jersey-latest.osm.pbf https://download.geofabrik.de/north-america/us/connecticut-latest.osm.pbf https://download.geofabrik.de/north-america/us/pennsylvania-latest.osm.pbf}
+      server_threads: ${VALHALLA_THREADS:-2}
+      serve_tiles: "True"
+      use_tiles_ignore_pbf: "True"
+      force_rebuild: ${VALHALLA_FORCE_REBUILD:-False}
+      build_admins: "True"
+      build_time_zones: "True"
+      build_elevation: "False"
+      build_transit: "False"
+    volumes:
+      - yardlink-valhalla:/custom_files
+
 volumes:
   yardlink-db:
   yardlink-data:
   yardlink-secrets:
+  yardlink-valhalla:

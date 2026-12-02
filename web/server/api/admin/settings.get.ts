@@ -12,6 +12,8 @@ import { useOcrService } from '../../services/ocr'
 import { useDocScanWorker } from '../../services/docscan'
 import { useObjectStorage } from '../../services/storage'
 import { requireAdmin } from '../../utils/session'
+import { loadRoutingConfig, summarizeRouting } from '../../utils/routing-settings'
+import { useValhalla } from '../../services/valhalla'
 
 /** Company settings plus the deployment status of each self-hosted subsystem. */
 export default defineEventHandler(async (event) => {
@@ -37,11 +39,13 @@ export default defineEventHandler(async (event) => {
     .where(eq(companies.id, auth.companyId))
     .limit(1)
 
-  const [ocr, docscan, storage, geocoder] = await Promise.all([
+  const routingConfig = await loadRoutingConfig(db, { fresh: true })
+  const [ocr, docscan, storage, geocoder, valhalla] = await Promise.all([
     useOcrService().healthCheck(),
     useDocScanWorker().health(),
     useObjectStorage().healthCheck(),
     useGeocoder().healthCheck(),
+    useValhalla(routingConfig.valhallaUrl).healthCheck(),
   ])
 
   const smtp = await loadSmtpConfig(db)
@@ -65,6 +69,7 @@ export default defineEventHandler(async (event) => {
     shipcsxTerminals: SHIPCSX_TERMINALS,
     email: summarizeSmtp(smtp),
     push: summarizePush(apns),
+    routing: await summarizeRouting(db, routingConfig),
     database: databaseStatus(currentDatabaseUrl()),
     counts: { ...counts, admins: adminCount?.value ?? 0 },
     services: [
@@ -91,6 +96,16 @@ export default defineEventHandler(async (event) => {
         phase: 'Optional',
       },
       { key: 'geocoder', name: 'OpenStreetMap / Photon', healthy: geocoder.healthy, detail: geocoder.message, phase: 'Phase 1' },
+      { key: 'valhalla', name: 'Valhalla truck routing', healthy: valhalla.healthy, detail: valhalla.message, phase: 'Built in' },
+      {
+        key: 'google-routes',
+        name: 'Google Maps live traffic',
+        healthy: Boolean(routingConfig.googleMapsApiKey),
+        detail: routingConfig.googleMapsApiKey
+          ? `Key ending ${routingConfig.googleMapsApiKey.slice(-4)}. Used only for Corridor Watch checks.`
+          : 'Not set up. Corridor Watches need a Google Maps API key with the Routes API turned on.',
+        phase: 'Optional',
+      },
       { key: 'tiles', name: 'Planetiler / PMTiles vector tiles', healthy: false, detail: 'Regional tile archive not generated yet.', phase: 'Phase 2' },
       { key: 'realtime', name: 'WebSocket live updates', healthy: false, detail: 'Polling is used in Phase 1.', phase: 'Phase 2' },
       { key: 'jobs', name: 'pg-boss background jobs', healthy: false, detail: 'Job queue not enabled in Phase 1.', phase: 'Phase 2' },

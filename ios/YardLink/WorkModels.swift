@@ -1171,3 +1171,133 @@ struct BridgeCrossingDetail: Decodable {
     let history: [BridgeCrossingHistoryPoint]
     let lastUpdated: Date?
 }
+
+// MARK: - Corridor watches
+
+/// A point a corridor starts, ends or passes through.
+struct CorridorPlace: Codable, Hashable {
+    let label: String
+    let latitude: Double
+    let longitude: Double
+}
+
+/// One stretch between two of Google's waypoints, as indices into the corridor's line.
+struct CorridorSegment: Decodable, Hashable {
+    let startIndex: Int
+    let endIndex: Int
+    /// 1 free flow · 2 slow · 3 moderate · 4 heavy
+    let level: Int
+    let durationSeconds: Int
+    let staticSeconds: Int
+}
+
+struct CorridorLatest: Decodable, Hashable {
+    /// Google's live drive time along the truck route.
+    let travelTimeSeconds: Int
+    /// The same route with no traffic.
+    let staticSeconds: Int
+    /// Valhalla's truck time, slowed by today's traffic.
+    let truckEtaSeconds: Int
+    let delaySeconds: Int
+    let level: Int
+    let trend: BridgeCrossingTrend
+    /// Average for this weekday and hour from earlier weeks, once there's enough history.
+    let usualSeconds: Int?
+    let recordedAt: Date
+}
+
+struct TrafficCorridor: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+    /// [[latitude, longitude], …] — Valhalla's truck route.
+    let geometry: [[Double]]
+    let lengthMeters: Int
+    let truckFreeFlowSeconds: Int
+    let enabled: Bool
+    let lastError: String?
+    let lastPolledAt: Date?
+    let canEdit: Bool
+    let latest: CorridorLatest?
+    /// Live minutes over the last 6 hours.
+    let spark: [Double]
+    let segments: [CorridorSegment]
+}
+
+struct TrafficCorridorList: Decodable {
+    let corridors: [TrafficCorridor]
+    let lastUpdated: Date?
+    let intervalMinutes: Int
+    let checkingNow: Bool
+    let activeStartHour: Int
+    let activeEndHour: Int
+    let googleReady: Bool
+    let canCheckNow: Bool
+}
+
+struct CorridorHistoryPoint: Decodable, Identifiable, Hashable {
+    let recordedAt: Date
+    let travelTimeSeconds: Int
+    let staticSeconds: Int
+    let truckEtaSeconds: Int
+
+    var id: Date { recordedAt }
+}
+
+struct CorridorStats: Decodable, Hashable {
+    let minSeconds: Int
+    let maxSeconds: Int
+    let averageSeconds: Int
+    let checks: Int
+}
+
+struct CorridorHourly: Decodable, Identifiable, Hashable {
+    let hour: Int
+    let averageSeconds: Int
+    let samples: Int
+
+    var id: Int { hour }
+}
+
+struct TrafficCorridorDetail: Decodable {
+    let corridor: TrafficCorridor
+    let range: String
+    let history: [CorridorHistoryPoint]
+    let stats: CorridorStats?
+    let byHour: [CorridorHourly]
+}
+
+/// Valhalla's truck route for a corridor being drawn. Free to ask for.
+struct CorridorRoutePreview: Decodable {
+    struct Route: Decodable {
+        let geometry: [[Double]]
+        let lengthMeters: Int
+        let durationSeconds: Int
+        let warnings: [String]
+    }
+    let route: Route
+}
+
+struct CorridorRouteRequest: Encodable {
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+}
+
+struct CorridorCreateRequest: Encodable {
+    let name: String
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+}
+
+struct CorridorPatchRequest: Encodable {
+    var name: String?
+    var enabled: Bool?
+}
+
+struct CorridorDeleteReply: Decodable {
+    let ok: Bool
+}

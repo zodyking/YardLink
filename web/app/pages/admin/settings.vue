@@ -4,16 +4,38 @@
  * needs no files edited and no restart for any of it.
  */
 import { checkEmailSettings, emptyEmailSettings } from '#shared/utils/email-settings'
+import {
+  DEFAULT_CORRIDOR_SCHEDULE,
+  DEFAULT_TRUCK_PROFILE,
+  autoCorridorIntervalMinutes,
+  effectiveCorridorIntervalMinutes,
+  estimateMonthlyRequests,
+  type CorridorSchedule,
+  type TruckProfile,
+} from '#shared/utils/traffic-corridors'
 
 definePageMeta({ layout: 'admin' })
 useHead({ title: 'Settings' })
 
 interface SettingsPayload {
   company: { id: string, name: string, legalName: string | null, usdotNumber: string | null, timezone: string, inviteCode: string }
-  settings: { publicUrl: string, shipcsxDefaultTerminal: string, approveNewAccounts: boolean, bridgeCrossingTimesEnabled: boolean, timeCardOfficePhone: string, timeCardDispatchPhone: string, timeCardReportingLocation: string }
+  settings: { publicUrl: string, shipcsxDefaultTerminal: string, approveNewAccounts: boolean, bridgeCrossingTimesEnabled: boolean, trafficCorridorsEnabled: boolean, timeCardOfficePhone: string, timeCardDispatchPhone: string, timeCardReportingLocation: string }
   shipcsxTerminals: string[]
   email: { configured: boolean, host: string, port: number, user: string, fromName: string, fromEmail: string, hasPassword: boolean }
   push: { configured: boolean, keyId: string, teamId: string, bundleId: string, sandbox: boolean, hasKey: boolean }
+  routing: {
+    hasGoogleKey: boolean
+    googleKeyHint: string
+    valhallaUrl: string
+    truckProfile: TruckProfile
+    schedule: CorridorSchedule
+    enabledCorridors: number
+    autoIntervalMinutes: number
+    intervalMinutes: number
+    estimatedMonthlyRequests: number
+    budgetedMonthlyRequests: number
+    withinFreeTier: boolean
+  }
   database: { source: 'builtin' | 'wizard' | 'env', external: boolean, label: string }
   counts: { containers: number, activeContainers: number, locations: number, drivers: number, trucks: number, admins: number }
   services: Array<{ key: string, name: string, healthy: boolean, detail: string, phase: string }>
@@ -43,6 +65,7 @@ const form = reactive({
   shipcsxDefaultTerminal: '',
   approveNewAccounts: true,
   bridgeCrossingTimesEnabled: false,
+  trafficCorridorsEnabled: false,
   timeCardOfficePhone: '',
   timeCardDispatchPhone: '',
   timeCardReportingLocation: '',
@@ -94,6 +117,82 @@ async function runEmail(action: 'save' | 'test' | 'off') {
 async function turnEmailOff() {
   confirmEmailOff.value = false
   await runEmail('off')
+}
+
+/* Routing and traffic: Valhalla builds truck routes on this server for
+   free; Google is asked only for live traffic on Corridor Watches, on a
+   schedule worked out to stay inside Google's free monthly allowance. */
+const routingForm = ref({
+  googleMapsApiKey: '',
+  valhallaUrl: 'http://valhalla:8002',
+  truckProfile: { ...DEFAULT_TRUCK_PROFILE } as TruckProfile,
+  schedule: { ...DEFAULT_CORRIDOR_SCHEDULE, activeDays: [...DEFAULT_CORRIDOR_SCHEDULE.activeDays] } as CorridorSchedule,
+})
+const routingBusy = ref<'save' | 'clearKey' | null>(null)
+const routingResult = ref<{ ok: boolean, message: string } | null>(null)
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const HOURS = Array.from({ length: 25 }, (_, h) => h)
+const PREFERENCES = [
+  { value: 'AVOID', label: 'Avoid' },
+  { value: 'NEUTRAL', label: 'No preference' },
+  { value: 'PREFER', label: 'Prefer' },
+] as const
+
+function hourLabel(hour: number) {
+  if (hour === 0) return '12 am (midnight)'
+  if (hour === 24) return '12 am (end of day)'
+  if (hour === 12) return '12 pm (noon)'
+  return hour < 12 ? `${hour} am` : `${hour - 12} pm`
+}
+
+function toggleDay(day: number) {
+  const days = routingForm.value.schedule.activeDays
+  routingForm.value.schedule.activeDays = days.includes(day)
+    ? days.filter(d => d !== day)
+    : [...days, day].sort()
+}
+
+/* Live free-tier math for the form as typed, before saving. */
+const corridorCount = computed(() => data.value?.routing.enabledCorridors ?? 0)
+const routingMath = computed(() => {
+  const schedule = { ...routingForm.value.schedule, intervalMinutes: Number(routingForm.value.schedule.intervalMinutes) || 5 }
+  const count = Math.max(1, corridorCount.value)
+  const auto = autoCorridorIntervalMinutes(count, schedule)
+  const interval = effectiveCorridorIntervalMinutes(count, schedule)
+  const monthly = estimateMonthlyRequests(count, interval, schedule)
+  return { auto, interval, monthly, free: schedule.monthlyFreeRequests, within: monthly <= schedule.monthlyFreeRequests }
+})
+
+async function runRouting(action: 'save' | 'clearKey') {
+  if (routingBusy.value) return
+  routingResult.value = null
+  routingBusy.value = action
+  try {
+    const f = routingForm.value
+    const body = action === 'clearKey'
+      ? { clearGoogleMapsApiKey: true }
+      : {
+          ...(f.googleMapsApiKey ? { googleMapsApiKey: f.googleMapsApiKey } : {}),
+          valhallaUrl: f.valhallaUrl,
+          truckProfile: f.truckProfile,
+          schedule: { ...f.schedule, intervalMinutes: Number(f.schedule.intervalMinutes) },
+        }
+    await $fetch('/api/admin/routing', { method: 'PUT', body })
+    routingForm.value.googleMapsApiKey = ''
+    await refresh()
+    routingResult.value = {
+      ok: true,
+      message: action === 'clearKey'
+        ? 'The Google key is removed. Corridor checks are paused.'
+        : 'Routing and traffic saved. Corridors are rebuilt with the new truck profile on their next check.',
+    }
+  }
+  catch (err) {
+    routingResult.value = { ok: false, message: apiErrorMessage(err, 'Could not save. Check the fields and try again.') }
+  }
+  finally {
+    routingBusy.value = null
+  }
 }
 
 /* Apple push: the signing key is pasted once and never comes back from the
@@ -169,6 +268,13 @@ function fill() {
   form.shipcsxDefaultTerminal = data.value.settings.shipcsxDefaultTerminal
   form.approveNewAccounts = data.value.settings.approveNewAccounts
   form.bridgeCrossingTimesEnabled = data.value.settings.bridgeCrossingTimesEnabled
+  form.trafficCorridorsEnabled = data.value.settings.trafficCorridorsEnabled
+  routingForm.value = {
+    googleMapsApiKey: '',
+    valhallaUrl: data.value.routing.valhallaUrl,
+    truckProfile: { ...data.value.routing.truckProfile },
+    schedule: { ...data.value.routing.schedule, activeDays: [...data.value.routing.schedule.activeDays] },
+  }
   form.timeCardOfficePhone = data.value.settings.timeCardOfficePhone
   form.timeCardDispatchPhone = data.value.settings.timeCardDispatchPhone
   form.timeCardReportingLocation = data.value.settings.timeCardReportingLocation
@@ -215,7 +321,10 @@ const saveProfile = () => save('profile', {
 })
 const saveAddress = () => save('address', { publicUrl: form.publicUrl })
 const saveAccounts = () => save('accounts', { approveNewAccounts: form.approveNewAccounts })
-const saveTools = () => save('tools', { bridgeCrossingTimesEnabled: form.bridgeCrossingTimesEnabled })
+const saveTools = () => save('tools', {
+  bridgeCrossingTimesEnabled: form.bridgeCrossingTimesEnabled,
+  trafficCorridorsEnabled: form.trafficCorridorsEnabled,
+})
 const saveShipcsx = () => save('shipcsx', { shipcsxDefaultTerminal: form.shipcsxDefaultTerminal })
 const saveTimeCard = () => save('timeCard', {
   timeCardOfficePhone: form.timeCardOfficePhone,
@@ -575,7 +684,365 @@ const countCards = computed(() => {
             @change="saveTools"
           >
         </label>
+        <label class="yl-switch-row">
+          <span>
+            <b>Corridor watches</b>
+            <small>Adds Corridor Watches under Tools: anyone can map a route (a truck route from Valhalla) and watch its live traffic, with a chart and a colored map. Needs a Google Maps key under Routing and traffic below.</small>
+          </span>
+          <input
+            v-model="form.trafficCorridorsEnabled"
+            class="yl-switch"
+            type="checkbox"
+            @change="saveTools"
+          >
+        </label>
       </section>
+
+      <!-- ── Routing and traffic ─────────────────────────────────── -->
+      <div class="section-label">
+        <span>Routing and traffic</span>
+      </div>
+      <form
+        class="card p-5 settings-form"
+        novalidate
+        @submit.prevent="runRouting('save')"
+      >
+        <div class="settings-status">
+          <StatusChip
+            :variant="data.routing.hasGoogleKey ? 'ok' : 'idle'"
+            :label="data.routing.hasGoogleKey ? `Google key …${data.routing.googleKeyHint}` : 'No Google key'"
+          />
+          <span>
+            Valhalla builds every truck route on this server at no cost. Google is only asked for live traffic on corridor watches, on the schedule below.
+          </span>
+        </div>
+
+        <div class="settings-grid">
+          <label class="field settings-wide">
+            <span>Google Maps API key</span>
+            <input
+              v-model.trim="routingForm.googleMapsApiKey"
+              class="input mono"
+              type="password"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="data.routing.hasGoogleKey ? 'A key is saved. Paste a new one only to replace it.' : 'AIza…'"
+              maxlength="200"
+            >
+            <small class="field-hint">Google Cloud console → APIs &amp; Services → Credentials. Turn on the <b>Routes API</b> for the key, and restrict the key to that API.</small>
+          </label>
+
+          <label class="field settings-wide">
+            <span>Valhalla address</span>
+            <input
+              v-model.trim="routingForm.valhallaUrl"
+              class="input mono"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="http://valhalla:8002"
+              maxlength="300"
+            >
+            <small class="field-hint">Leave as http://valhalla:8002 for the Valhalla that runs with Yard Link. Its status is under System below.</small>
+          </label>
+        </div>
+
+        <h3 class="settings-subhead">
+          Truck profile
+        </h3>
+        <p class="field-hint">
+          Valhalla keeps routes to roads this truck may use: low bridges, weight limits, length limits and parkways are avoided.
+        </p>
+        <div class="settings-grid settings-grid-3">
+          <label class="field">
+            <span>Height (ft)</span>
+            <input
+              v-model.number="routingForm.truckProfile.heightFt"
+              class="input"
+              type="number"
+              min="6"
+              max="16"
+              step="0.1"
+            >
+          </label>
+          <label class="field">
+            <span>Width (ft)</span>
+            <input
+              v-model.number="routingForm.truckProfile.widthFt"
+              class="input"
+              type="number"
+              min="5"
+              max="12"
+              step="0.1"
+            >
+          </label>
+          <label class="field">
+            <span>Length (ft)</span>
+            <input
+              v-model.number="routingForm.truckProfile.lengthFt"
+              class="input"
+              type="number"
+              min="10"
+              max="120"
+              step="1"
+            >
+          </label>
+          <label class="field">
+            <span>Gross weight (lb)</span>
+            <input
+              v-model.number="routingForm.truckProfile.weightLbs"
+              class="input"
+              type="number"
+              min="2000"
+              max="200000"
+              step="500"
+            >
+          </label>
+          <label class="field">
+            <span>Heaviest axle group (lb)</span>
+            <input
+              v-model.number="routingForm.truckProfile.axleLoadLbs"
+              class="input"
+              type="number"
+              min="2000"
+              max="80000"
+              step="500"
+            >
+          </label>
+          <label class="field">
+            <span>Axles</span>
+            <input
+              v-model.number="routingForm.truckProfile.axleCount"
+              class="input"
+              type="number"
+              min="2"
+              max="12"
+              step="1"
+            >
+          </label>
+          <label class="field">
+            <span>Top speed (mph)</span>
+            <input
+              v-model.number="routingForm.truckProfile.topSpeedMph"
+              class="input"
+              type="number"
+              min="15"
+              max="85"
+              step="1"
+            >
+          </label>
+          <label class="field">
+            <span>Highways</span>
+            <select
+              v-model="routingForm.truckProfile.highways"
+              class="input"
+            >
+              <option
+                v-for="p in PREFERENCES"
+                :key="p.value"
+                :value="p.value"
+              >
+                {{ p.label }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Toll roads</span>
+            <select
+              v-model="routingForm.truckProfile.tolls"
+              class="input"
+            >
+              <option
+                v-for="p in PREFERENCES"
+                :key="p.value"
+                :value="p.value"
+              >
+                {{ p.label }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Designated truck routes</span>
+            <select
+              v-model="routingForm.truckProfile.truckRoutes"
+              class="input"
+            >
+              <option
+                v-for="p in PREFERENCES"
+                :key="p.value"
+                :value="p.value"
+              >
+                {{ p.label }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <label class="yl-switch-row">
+          <span>
+            <b>Hazardous materials</b>
+            <small>Keeps routes off tunnels and roads closed to hazmat loads.</small>
+          </span>
+          <input
+            v-model="routingForm.truckProfile.hazmat"
+            class="yl-switch"
+            type="checkbox"
+          >
+        </label>
+        <label class="yl-switch-row">
+          <span>
+            <b>Avoid unpaved roads</b>
+            <small>Leaves dirt and gravel roads out entirely.</small>
+          </span>
+          <input
+            v-model="routingForm.truckProfile.avoidUnpaved"
+            class="yl-switch"
+            type="checkbox"
+          >
+        </label>
+        <label class="yl-switch-row">
+          <span>
+            <b>Avoid ferries</b>
+            <small>No car or truck ferries on any route.</small>
+          </span>
+          <input
+            v-model="routingForm.truckProfile.avoidFerries"
+            class="yl-switch"
+            type="checkbox"
+          >
+        </label>
+
+        <h3 class="settings-subhead">
+          How often corridors are checked
+        </h3>
+        <div class="settings-grid">
+          <label class="field">
+            <span>Interval</span>
+            <select
+              v-model="routingForm.schedule.mode"
+              class="input"
+            >
+              <option value="AUTO">Automatic: stay inside Google's free allowance</option>
+              <option value="CUSTOM">Set my own</option>
+            </select>
+          </label>
+          <label
+            v-if="routingForm.schedule.mode === 'CUSTOM'"
+            class="field"
+          >
+            <span>Every (minutes)</span>
+            <input
+              v-model.number="routingForm.schedule.intervalMinutes"
+              class="input"
+              type="number"
+              min="5"
+              max="1440"
+              step="5"
+            >
+          </label>
+          <label class="field">
+            <span>Check from</span>
+            <select
+              v-model.number="routingForm.schedule.activeStartHour"
+              class="input"
+            >
+              <option
+                v-for="h in HOURS.slice(0, 24)"
+                :key="h"
+                :value="h"
+              >
+                {{ hourLabel(h) }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Until</span>
+            <select
+              v-model.number="routingForm.schedule.activeEndHour"
+              class="input"
+            >
+              <option
+                v-for="h in HOURS.slice(1)"
+                :key="h"
+                :value="h"
+              >
+                {{ hourLabel(h) }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Free Google requests a month</span>
+            <input
+              v-model.number="routingForm.schedule.monthlyFreeRequests"
+              class="input"
+              type="number"
+              min="0"
+              step="100"
+            >
+            <small class="field-hint">Google gives 5,000 free traffic-aware route requests a month (Compute Routes Pro). Change only if Google changes it.</small>
+          </label>
+        </div>
+        <div class="field">
+          <span>Days</span>
+          <div class="settings-days">
+            <button
+              v-for="(label, day) in WEEKDAY_LABELS"
+              :key="day"
+              type="button"
+              class="settings-day"
+              :class="{ on: routingForm.schedule.activeDays.includes(day) }"
+              :aria-pressed="routingForm.schedule.activeDays.includes(day)"
+              @click="toggleDay(day)"
+            >
+              {{ label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-status">
+          <StatusChip
+            :variant="routingMath.within ? 'ok' : 'warn'"
+            :label="routingMath.within ? 'Inside the free allowance' : 'Over the free allowance'"
+          />
+          <span>
+            {{ corridorCount }} {{ corridorCount === 1 ? 'corridor is' : 'corridors are' }} being watched{{ corridorCount === 0 ? ' (the math below assumes one)' : '' }}.
+            Each is checked every <b>{{ routingMath.interval }} minutes</b> in the hours above,
+            about <b>{{ routingMath.monthly.toLocaleString() }}</b> Google requests in a 31-day month of {{ routingMath.free.toLocaleString() }} free.
+            <template v-if="routingForm.schedule.mode === 'CUSTOM'">Automatic would be every {{ routingMath.auto }} minutes.</template>
+            <template v-else>The interval grows by itself as corridors are added, keeping a tenth of the allowance spare for new corridors' first checks.</template>
+            <template v-if="!routingMath.within"> Google bills each request past the free amount.</template>
+          </span>
+        </div>
+
+        <p
+          v-if="routingResult"
+          class="banner"
+          :class="routingResult.ok ? 'ok' : 'err'"
+          :role="routingResult.ok ? 'status' : 'alert'"
+        >
+          <span aria-hidden="true">{{ routingResult.ok ? '✓' : '✕' }}</span>
+          <span>{{ routingResult.message }}</span>
+        </p>
+
+        <div class="settings-actions">
+          <button
+            class="btn-primary-action settings-save"
+            type="submit"
+            :disabled="routingBusy !== null"
+          >
+            {{ routingBusy === 'save' ? 'Saving…' : 'Save routing and traffic' }}
+          </button>
+          <button
+            v-if="data.routing.hasGoogleKey"
+            class="btn-ghost"
+            type="button"
+            :disabled="routingBusy !== null"
+            @click="runRouting('clearKey')"
+          >
+            Remove Google key
+          </button>
+        </div>
+      </form>
 
       <!-- ── Email ───────────────────────────────────────────────── -->
       <div class="section-label">
