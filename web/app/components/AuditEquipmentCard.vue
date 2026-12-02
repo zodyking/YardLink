@@ -2,12 +2,12 @@
 import {
   CONTAINER_TYPE_LABELS,
   CONTAINER_TYPES,
-  PICKUP_EQUIPMENT_SIZE_LABELS,
-  PICKUP_EQUIPMENT_SIZES,
+  EQUIPMENT_TYPE_SHORT,
+  EQUIPMENT_TYPES,
   TRIP_KIND_LABELS,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
 } from '#shared/utils/domain'
-import type { ContainerType, PickupEquipmentSize } from '#shared/utils/domain'
+import type { ContainerType, EquipmentType } from '#shared/utils/domain'
 import {
   formatChassisNumber,
   formatContainerNumber,
@@ -79,7 +79,7 @@ const summaryMeta = computed(() => {
   if (draft.value.kind === 'BARE_CHASSIS') return 'Bare chassis'
   const parts = [
     draft.value.containerType ? CONTAINER_TYPE_LABELS[draft.value.containerType] : null,
-    draft.value.equipmentType ? pickupEquipmentSizeLabel(draft.value.equipmentType) : null,
+    draft.value.equipmentType ? equipmentSizeLabel(draft.value.equipmentType) : null,
     draft.value.isLoaded === true ? 'Loaded' : 'Empty',
     draft.value.chassisNumber ? formatChassisNumber(draft.value.chassisNumber) : null,
   ]
@@ -123,7 +123,7 @@ function pickType(type: ContainerType) {
   draft.value = auditCardClassifyReady(next) ? { ...next, stage: 'load' } : next
 }
 
-function pickSize(size: PickupEquipmentSize) {
+function pickSize(size: EquipmentType) {
   const next = { ...draft.value, equipmentType: size }
   draft.value = auditCardClassifyReady(next) ? { ...next, stage: 'load' } : next
 }
@@ -350,14 +350,14 @@ function onSealInput(event: Event) {
             aria-label="Container size"
           >
             <button
-              v-for="size in PICKUP_EQUIPMENT_SIZES"
+              v-for="size in EQUIPMENT_TYPES"
               :key="size"
               type="button"
               class="audit-eq-chip"
               :aria-pressed="draft.equipmentType === size"
               @click="pickSize(size)"
             >
-              {{ PICKUP_EQUIPMENT_SIZE_LABELS[size] }}
+              {{ EQUIPMENT_TYPE_SHORT[size] }}
             </button>
           </div>
         </div>

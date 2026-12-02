@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { runLocationAudit } from '../../../services/location-audit'
 import { requireAuth } from '../../../utils/session'
-import { CONTAINER_TYPES, PICKUP_EQUIPMENT_SIZES } from '#shared/utils/domain'
+import { CONTAINER_TYPES, EQUIPMENT_TYPES } from '#shared/utils/domain'
 import { LOCATION_AUDIT_MAX } from '#shared/utils/location-audit'
 
 const addItemSchema = z.discriminatedUnion('kind', [
@@ -10,7 +10,7 @@ const addItemSchema = z.discriminatedUnion('kind', [
     containerNumber: z.string().trim().min(1).max(40),
     chassisNumber: z.string().trim().max(40).optional().nullable(),
     containerType: z.enum(CONTAINER_TYPES),
-    equipmentType: z.enum(PICKUP_EQUIPMENT_SIZES),
+    equipmentType: z.enum(EQUIPMENT_TYPES),
     isLoaded: z.boolean(),
     sealNumber: z.string().trim().max(40).optional().nullable(),
   }),

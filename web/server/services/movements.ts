@@ -1372,7 +1372,8 @@ export async function correctTripDetails(
 }
 
 export interface RecordManualTripInput {
-  kind: TripKind
+  /** BOBTAIL is the tractor alone: no container, no chassis. */
+  kind: TripKind | 'BOBTAIL'
   containerNumber?: string | null
   containerType?: Container['containerType'] | null
   equipmentType?: Container['equipmentType'] | null
@@ -1468,11 +1469,11 @@ async function writeManualTrip(
   const destination = await loadLocation(tx, auth.companyId, input.destinationLocationId)
   const isFinalRelease = dropoffCompletesServiceLife(destination.type)
   const containerStatus = containerStatusAfterDropoff(destination.type)
-  const isLoaded = input.kind === 'BARE_CHASSIS' ? false : input.isLoaded
-  const sealNumber = input.kind === 'BARE_CHASSIS' ? null : sealForLoadedContainer(isLoaded, input.sealNumber)
+  const isLoaded = input.kind === 'CONTAINER' ? input.isLoaded : false
+  const sealNumber = input.kind === 'CONTAINER' ? sealForLoadedContainer(isLoaded, input.sealNumber) : null
 
   let chassisId: string | null = null
-  if (input.chassisNumber?.trim()) {
+  if (input.kind !== 'BOBTAIL' && input.chassisNumber?.trim()) {
     const normalized = input.chassisNumber.trim().toUpperCase()
     const [chassisRow] = await tx
       .select()

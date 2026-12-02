@@ -38,10 +38,10 @@ describe('formatLocationExportList', () => {
     expect(formatLocationExportList({
       locationName: 'NJ Yard',
       containers: [
-        { number: 'BSIU818594', containerType: 'TROPICAL', equipmentType: 'DRY_20', chassisNumber: 'TRAC 123456' },
-        { number: 'ZCSU842461', containerType: 'ZIM', equipmentType: 'DRY_40', chassisNumber: 'DCLI 784521' },
+        { number: 'BSIU818594', containerType: 'TROPICAL', equipmentType: 'HC_20', chassisNumber: 'TRAC 123456' },
+        { number: 'ZCSU842461', containerType: 'ZIM', equipmentType: 'HC_40', chassisNumber: 'DCLI 784521' },
         { number: 'CMAU718500', containerType: 'CMA', equipmentType: 'HC_40', chassisNumber: 'FLEXI 459872' },
-        { number: 'KOSU826227', containerType: 'KING_OCEAN', equipmentType: 'DRY_40', chassisNumber: 'TRAC 337194' },
+        { number: 'KOSU826227', containerType: 'KING_OCEAN', equipmentType: 'HC_40', chassisNumber: 'TRAC 337194' },
       ],
       chassis: [
         { number: 'DCLI 628451' },
@@ -55,22 +55,22 @@ describe('formatLocationExportList', () => {
       '',
       '1. CT: BSIU818594',
       '   Chassis: TRAC 123456',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Empty',
       '',
       '2. CT: ZCSU842461',
       '   Chassis: DCLI 784521',
-      '   40ft ZIM',
+      "   40' HC ZIM",
       '   Empty',
       '',
       '3. CT: CMAU718500',
       '   Chassis: FLEXI 459872',
-      '   40ft CMA CGM',
+      "   40' HC CMA CGM",
       '   Empty',
       '',
       '4. CT: KOSU826227',
       '   Chassis: TRAC 337194',
-      '   40ft King Ocean',
+      "   40' HC King Ocean",
       '   Empty',
       '',
       'Bare Chassis',
@@ -85,7 +85,7 @@ describe('formatLocationExportList', () => {
     expect(formatLocationExportList({
       locationName: 'Jersey Yard',
       containers: [
-        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'DRY_20' },
+        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'HC_20' },
       ],
       chassis: [],
     })).toBe([
@@ -94,7 +94,7 @@ describe('formatLocationExportList', () => {
       'Containers',
       '',
       '1. CT: MSCU4521894',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Empty',
     ].join('\n'))
   })
@@ -117,7 +117,7 @@ describe('formatLocationExportList', () => {
     expect(formatLocationExportList({
       locationName: 'Jersey Yard',
       containers: [
-        { number: 'BSIU818594', containerType: 'TROPICAL', equipmentType: 'DRY_20', chassisNumber: 'TRAC123456' },
+        { number: 'BSIU818594', containerType: 'TROPICAL', equipmentType: 'HC_20', chassisNumber: 'TRAC123456' },
       ],
       chassis: [
         { number: 'TRAC 123456' },
@@ -130,7 +130,7 @@ describe('formatLocationExportList', () => {
       '',
       '1. CT: BSIU818594',
       '   Chassis: TRAC 123456',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Empty',
       '',
       'Bare Chassis',
@@ -151,8 +151,8 @@ describe('formatLocationExportList', () => {
     expect(formatLocationExportList({
       locationName: 'Jersey Yard',
       containers: [
-        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'DRY_20', isLoaded: true },
-        { number: 'BSIU818594', containerType: 'ZIM', equipmentType: 'DRY_40', isLoaded: false },
+        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'HC_20', isLoaded: true },
+        { number: 'BSIU818594', containerType: 'ZIM', equipmentType: 'HC_40', isLoaded: false },
       ],
     })).toBe([
       'Jersey Yard',
@@ -160,11 +160,11 @@ describe('formatLocationExportList', () => {
       'Containers',
       '',
       '1. CT: MSCU4521894',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Loaded',
       '',
       '2. CT: BSIU818594',
-      '   40ft ZIM',
+      "   40' HC ZIM",
       '   Empty',
     ].join('\n'))
   })
@@ -173,7 +173,7 @@ describe('formatLocationExportList', () => {
     const input = {
       locationName: 'Jersey Yard',
       containers: [
-        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'DRY_20' },
+        { number: 'MSCU4521894', containerType: 'TROPICAL', equipmentType: 'HC_20' },
       ],
       notes: [
         { body: 'Gate is blocked until Friday', authorName: 'Alex Rivera' },
@@ -186,7 +186,7 @@ describe('formatLocationExportList', () => {
       'Containers',
       '',
       '1. CT: MSCU4521894',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Empty',
     ].join('\n'))
     expect(formatLocationExportList({ ...input, includeNotes: true })).toBe([
@@ -195,7 +195,7 @@ describe('formatLocationExportList', () => {
       'Containers',
       '',
       '1. CT: MSCU4521894',
-      '   20ft Tropical',
+      "   20' HC Tropical",
       '   Empty',
       '',
       'Notes',

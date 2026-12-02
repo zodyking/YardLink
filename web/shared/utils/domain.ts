@@ -202,76 +202,33 @@ export function countContainersByType(items: Array<{ containerType: ContainerTyp
   return counts
 }
 
-/** Physical equipment size/type — distinct from the business classification. */
-export const EQUIPMENT_TYPES = [
-  'DRY_20',
-  'DRY_40',
-  'HC_40',
-  'HC_45',
-  'REEFER',
-  'TANK',
-  'OPEN_TOP',
-  'FLAT_RACK',
-  'OTHER',
-] as const
+/** Container sizes the company runs: 20' and 40' high cubes, nothing else. */
+export const EQUIPMENT_TYPES = ['HC_20', 'HC_40'] as const
 export type EquipmentType = (typeof EQUIPMENT_TYPES)[number]
 
-/**
- * Lengths a driver can pick when classifying a new container.
- * Stored as DRY_20 / DRY_40; older records may still use HC_40, reefer, etc.
- */
-export const PICKUP_EQUIPMENT_SIZES = ['DRY_20', 'DRY_40'] as const
-export type PickupEquipmentSize = (typeof PICKUP_EQUIPMENT_SIZES)[number]
-
-export const PICKUP_EQUIPMENT_SIZE_LABELS: Record<PickupEquipmentSize, string> = {
-  DRY_20: '20ft',
-  DRY_40: '40ft',
-}
-
 export const EQUIPMENT_TYPE_LABELS: Record<EquipmentType, string> = {
-  DRY_20: `20' Dry`,
-  DRY_40: `40' Dry`,
+  HC_20: `20' High Cube`,
   HC_40: `40' High Cube`,
-  HC_45: `45' High Cube`,
-  REEFER: 'Reefer',
-  TANK: 'Tank',
-  OPEN_TOP: 'Open Top',
-  FLAT_RACK: 'Flat Rack',
-  OTHER: 'Other',
 }
 
-/** Compact length labels used on the active-trip card (`40' HC`). */
+/** Compact size labels (`40' HC`) used on cards, lists and pickers. */
 export const EQUIPMENT_TYPE_SHORT: Record<EquipmentType, string> = {
-  DRY_20: `20' Dry`,
-  DRY_40: `40' Dry`,
+  HC_20: `20' HC`,
   HC_40: `40' HC`,
-  HC_45: `45' HC`,
-  REEFER: 'Reefer',
-  TANK: 'Tank',
-  OPEN_TOP: 'OT',
-  FLAT_RACK: 'FR',
-  OTHER: 'Other',
 }
 
 /** Nominal length in feet — drives proportional sizing on the map. */
 export const EQUIPMENT_LENGTH_FT: Record<EquipmentType, number> = {
-  DRY_20: 20,
-  DRY_40: 40,
+  HC_20: 20,
   HC_40: 40,
-  HC_45: 45,
-  REEFER: 40,
-  TANK: 20,
-  OPEN_TOP: 40,
-  FLAT_RACK: 40,
-  OTHER: 40,
 }
 
 const FT_TO_M = 0.3048
 const CONTAINER_WIDTH_FT = 8
 
-export function pickupEquipmentSizeLabel(type: EquipmentType): string {
-  if (type === 'DRY_20' || type === 'DRY_40') return PICKUP_EQUIPMENT_SIZE_LABELS[type]
-  return EQUIPMENT_LENGTH_FT[type] <= 20 ? '20ft' : '40ft'
+/** `20' HC` / `40' HC` for a stored size. */
+export function equipmentSizeLabel(type: EquipmentType): string {
+  return EQUIPMENT_TYPE_SHORT[type]
 }
 
 /** ISO footprint in metres for drawing a box on OpenStreetMap. */

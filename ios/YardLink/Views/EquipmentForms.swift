@@ -108,7 +108,7 @@ struct AddEquipmentView: View {
     @State private var number = ""
     @State private var chassis = ""
     @State private var containerType: String?
-    @State private var equipmentType: String? = "DRY_40"
+    @State private var equipmentType: String? = "HC_40"
     @State private var isLoaded: Bool?
     @State private var sealNumber = ""
     @State private var saving = false

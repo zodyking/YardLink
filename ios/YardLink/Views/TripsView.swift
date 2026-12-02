@@ -43,7 +43,7 @@ struct TripsView: View {
                 GapCard(
                     gap: gap,
                     answer: gapAnswers[gap.id],
-                    onBobtail: { Task { await confirmBobtail(gap) } },
+                    onBobtail: { recordingTrip = ManualTripContext(gap: gap, kind: "BOBTAIL") },
                     onRecordMissing: { recordingTrip = ManualTripContext(gap: gap) }
                 )
             }
@@ -161,7 +161,7 @@ struct TripsView: View {
                 .sheetChrome()
             }
             .sheet(item: $recordingTrip) { context in
-                ManualTripEntrySheet(gap: context.gap) { tripId in
+                ManualTripEntrySheet(gap: context.gap, startKind: context.kind) { tripId in
                     recordingTrip = nil
                     openedTrip = OpenedTrip(id: tripId)
                     Task { await load() }
@@ -195,39 +195,21 @@ struct TripsView: View {
         loading = false
     }
 
-    private struct GapPayload: Encodable {
-        let priorTripId: String
-        let nextTripId: String
-        let resolution = "BOBTAIL"
-    }
-
     /// A trip just opened from a gap resolution, so it can be shown right
     /// away for editing — identified separately from the main trip list's
     /// own navigation so it works whether or not the trip is in `trips` yet.
     private struct OpenedTrip: Identifiable { let id: String }
 
     /// What to open the manual-trip sheet with: a blank form from the "+"
-    /// button, or one pre-filled to fill a specific gap.
+    /// button, or one pre-filled to fill a specific gap, as a container trip
+    /// or as the bobtail the driver says it was.
     private struct ManualTripContext: Identifiable {
         let id = UUID()
         let gap: TripGap?
-    }
-
-    private func confirmBobtail(_ gap: TripGap) async {
-        guard let api = model.api else { return }
-        do {
-            let _: GapResolutionResult = try await api.post("/api/trips/gaps", body: GapPayload(
-                priorTripId: gap.priorTripId,
-                nextTripId: gap.nextTripId
-            ))
-            await load()
-        } catch {
-            errorMessage = model.handle(error)
-        }
+        var kind = "CONTAINER"
     }
 }
 
-/// Asks about a break between two trips, or shows the bobtail that explains it.
 /// Formatters for DayFold, kept outside it because it is generic.
 private enum DayFoldFormat {
     static let weekday: DateFormatter = {
@@ -298,6 +280,8 @@ private struct DayFold<Content: View>: View {
     }
 }
 
+/// Asks about a break between two trips, or shows the bobtail that explains
+/// it. Both answers open Record a Trip, filled in as far as the gap allows.
 private struct GapCard: View {
     let gap: TripGap
     let answer: String?
@@ -331,7 +315,7 @@ private struct GapCard: View {
             .font(.subheadline)
             .foregroundColor(Brand.ink)
             if !isBobtail {
-                Text("The trip before this ended somewhere else. Record the trip that is missing, or confirm you drove there without a chassis.")
+                Text("The trip before this ended somewhere else. Record the trip that is missing, or the bobtail if you drove there with the tractor alone.")
                     .font(.footnote)
                     .foregroundColor(Brand.muted)
                 HStack(spacing: 10) {

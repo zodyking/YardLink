@@ -132,7 +132,7 @@ enum EquipmentChoices {
     ]
 
     static let sizes: [(value: String, label: String)] = [
-        ("DRY_20", "20ft"),
-        ("DRY_40", "40ft"),
+        ("HC_20", "20' HC"),
+        ("HC_40", "40' HC"),
     ]
 }

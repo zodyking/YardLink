@@ -1,7 +1,7 @@
 import {
   CONTAINER_TYPE_LABELS,
   EQUIPMENT_TYPES,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
   type ContainerType,
   type EquipmentType,
 } from './domain'
@@ -87,7 +87,7 @@ function typeName(type: string | null | undefined): string | null {
 function sizeLabel(type: string | null | undefined): string | null {
   if (!type) return null
   if ((EQUIPMENT_TYPES as readonly string[]).includes(type)) {
-    return pickupEquipmentSizeLabel(type as EquipmentType)
+    return equipmentSizeLabel(type as EquipmentType)
   }
   return null
 }

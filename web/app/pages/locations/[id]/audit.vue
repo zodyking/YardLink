@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   CONTAINER_TYPE_LABELS,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
 } from '#shared/utils/domain'
 import type { ContainerType, EquipmentType, LocationType } from '#shared/utils/domain'
 import {
@@ -748,7 +748,7 @@ async function onCardPhoto(cardId: string, dataUrl: string) {
               <b class="font-mono">{{ formatContainerNumber(item.number) || item.number }}</b>
               <small>
                 {{ CONTAINER_TYPE_LABELS[item.containerType] }}
-                · {{ pickupEquipmentSizeLabel(item.equipmentType) }}
+                · {{ equipmentSizeLabel(item.equipmentType) }}
                 · {{ item.isLoaded ? 'Loaded' : 'Empty' }}
                 <template v-if="item.doNotMove"> · Do not move</template>
               </small>
@@ -822,7 +822,7 @@ async function onCardPhoto(cardId: string, dataUrl: string) {
               <b class="font-mono">{{ formatContainerNumber(item.number) || item.number }}</b>
               <small>
                 {{ CONTAINER_TYPE_LABELS[item.containerType] }}
-                · {{ pickupEquipmentSizeLabel(item.equipmentType) }}
+                · {{ equipmentSizeLabel(item.equipmentType) }}
                 <template v-if="item.isLoaded"> · Loaded</template>
               </small>
             </span>
@@ -990,7 +990,7 @@ async function onCardPhoto(cardId: string, dataUrl: string) {
           <small class="audit-eq-confirm-meta">
             <template v-if="item.kind === 'CONTAINER'">
               {{ CONTAINER_TYPE_LABELS[item.containerType] }}
-              · {{ pickupEquipmentSizeLabel(item.equipmentType) }}
+              · {{ equipmentSizeLabel(item.equipmentType) }}
               · {{ item.isLoaded ? 'Loaded' : 'Empty' }}
               <template v-if="item.chassisNumber">
                 · {{ formatChassisNumber(item.chassisNumber) }}

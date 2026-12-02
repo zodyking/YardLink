@@ -1,4 +1,4 @@
-import type { ContainerType, PickupEquipmentSize, TripKind } from './domain'
+import type { ContainerType, EquipmentType, TripKind } from './domain'
 import { isCompleteChassisNumber, maskChassisInput, validateContainerNumber } from './iso6346'
 import { missingLoadedSeal, sealForLoad } from './seal'
 
@@ -58,7 +58,7 @@ export type LocationAuditEquipmentDraft = {
   containerNumber: string
   chassisNumber: string
   containerType: ContainerType | null
-  equipmentType: PickupEquipmentSize | null
+  equipmentType: EquipmentType | null
   isLoaded: boolean | null
   sealNumber: string
 }
@@ -68,7 +68,7 @@ export type LocationAuditAddContainerItem = {
   containerNumber: string
   chassisNumber?: string | null
   containerType: ContainerType
-  equipmentType: PickupEquipmentSize
+  equipmentType: EquipmentType
   isLoaded: boolean
   sealNumber?: string | null
 }

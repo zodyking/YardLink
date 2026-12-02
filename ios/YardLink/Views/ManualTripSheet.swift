@@ -13,6 +13,8 @@ struct ManualTripEntrySheet: View {
 
     /// When opened from a trip-history gap, the gap this trip should close.
     var gap: TripGap?
+    /// CONTAINER, or BOBTAIL when the driver said the gap was a bobtail.
+    var startKind = "CONTAINER"
     let onSaved: (String) -> Void
 
     @State private var kind = "CONTAINER"
@@ -45,23 +47,10 @@ struct ManualTripEntrySheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
 
-    /// Sizes a trip can be recorded as — the full set, since the equipment
-    /// behind a backdated trip is usually already known, not guessed at the
-    /// way a brand-new container is during a live pickup.
-    private static let sizes: [(value: String, label: String)] = [
-        ("DRY_20", "20' Dry"),
-        ("DRY_40", "40' Dry"),
-        ("HC_40", "40' HC"),
-        ("HC_45", "45' HC"),
-        ("REEFER", "Reefer"),
-        ("TANK", "Tank"),
-        ("OPEN_TOP", "Open top"),
-        ("FLAT_RACK", "Flat rack"),
-        ("OTHER", "Other"),
-    ]
 
     private var isBareChassis: Bool { kind == "BARE_CHASSIS" }
     private var isSwap: Bool { kind == "SWAP" }
+    private var isBobtail: Bool { kind == "BOBTAIL" }
     private var check: Marking.ContainerCheck { Marking.checkContainer(containerNumber) }
     private var chassisOk: Bool { Self.chassisOk(chassisNumber) }
     private var timesInOrder: Bool {
@@ -72,6 +61,7 @@ struct ManualTripEntrySheet: View {
 
     private var canSave: Bool {
         guard originId != nil, destinationId != nil, timesInOrder else { return false }
+        if isBobtail { return true }
         if isBareChassis { return Marking.isCompleteChassis(chassisNumber) }
         let loadOk = check.structureValid && containerType != nil && equipmentType != nil && chassisOk
         guard isSwap else { return loadOk }
@@ -87,17 +77,23 @@ struct ManualTripEntrySheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
                     if let gap {
-                        Banner(kind: .info, message: "This records the trip missing between \(gap.fromName) and \(gap.toName).")
+                        Banner(kind: .info, message: "This records the \(isBobtail ? "bobtail" : "trip") missing between \(gap.fromName) and \(gap.toName).")
                     }
 
                     FieldLabel(text: "What moved?")
                     SegmentChoice(
-                        options: [("CONTAINER", "Container"), ("BARE_CHASSIS", "Bare chassis"), ("SWAP", "Swap")],
+                        options: [("CONTAINER", "Container"), ("BARE_CHASSIS", "Chassis"), ("SWAP", "Swap"), ("BOBTAIL", "Bobtail")],
                         selected: kind
                     ) { kind = $0 }
 
                     if isSwap {
                         swapFields
+                    } else if isBobtail {
+                        // The tractor alone: where from, where to, and when.
+                        stopField(title: "Left from", name: originName, placeholder: "Where did you leave from?") { pickingOrigin = true }
+                        stopField(title: "Drove to", name: destinationName, placeholder: "Where did you go?") { pickingDestination = true }
+                        timeField("Left", $pickedUpAt)
+                        timeField("Arrived", $droppedOffAt)
                     } else {
                         if !isBareChassis {
                             containerFields(number: $containerNumber, line: $containerType, size: $equipmentType)
@@ -112,14 +108,16 @@ struct ManualTripEntrySheet: View {
                         timeField("Dropped off", $droppedOffAt)
                     }
                     if !timesInOrder {
-                        Text(isSwap ? "Times should run: empty picked up, swap, load dropped off." : "Drop-off should be after pickup.")
+                        Text(isSwap ? "Times should run: empty picked up, swap, load dropped off." : isBobtail ? "Arrival should be after leaving." : "Drop-off should be after pickup.")
                             .font(.footnote)
                             .foregroundColor(Brand.danger)
                     }
 
-                    FieldLabel(text: "Customer (optional)")
-                    FieldBox {
-                        TextField("Customer", text: $customer)
+                    if !isBobtail {
+                        FieldLabel(text: "Customer (optional)")
+                        FieldBox {
+                            TextField("Customer", text: $customer)
+                        }
                     }
 
                     FieldLabel(text: "Notes (optional)")
@@ -128,7 +126,7 @@ struct ManualTripEntrySheet: View {
                             .lineLimit(3...6)
                     }
 
-                    Button(saving ? "Saving…" : (isSwap ? "Save Swap" : "Save Trip")) { Task { await save() } }
+                    Button(saving ? "Saving…" : (isSwap ? "Save Swap" : isBobtail ? "Save Bobtail" : "Save Trip")) { Task { await save() } }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(saving || !canSave)
                 }
@@ -220,7 +218,7 @@ struct ManualTripEntrySheet: View {
         }
 
         FieldLabel(text: "Size")
-        ForEach(Self.sizes, id: \.value) { choice in
+        ForEach(EquipmentChoices.sizes, id: \.value) { choice in
             OptionRow(symbol: "ruler.fill", title: choice.label, selected: size.wrappedValue == choice.value) {
                 size.wrappedValue = choice.value
             }
@@ -296,11 +294,18 @@ struct ManualTripEntrySheet: View {
     }
 
     /// Suggests the gap's two stops as the trip's origin and destination —
-    /// only when each is a real location, not just a name the trips showed.
+    /// only when each is a real location, not just a name the trips showed —
+    /// and, for a bobtail, its times from when one trip ended to the next.
     private func prefillFromGap() {
-        guard let gap, originId == nil, destinationId == nil else { return }
+        guard originId == nil, destinationId == nil else { return }
+        kind = startKind
+        guard let gap else { return }
         if let id = gap.fromLocationId { originId = id; originName = gap.fromName }
         if let id = gap.toLocationId { destinationId = id; destinationName = gap.toName }
+        if isBobtail, let endedAt = gap.endedAt, let resumedAt = gap.resumedAt, endedAt <= resumedAt {
+            pickedUpAt = endedAt
+            droppedOffAt = resumedAt
+        }
     }
 
     private struct ManualTripPayload: Encodable {
@@ -378,17 +383,18 @@ struct ManualTripEntrySheet: View {
         let trimmedCustomer = customer.trimmingCharacters(in: .whitespaces)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespaces)
 
+        let carriesBox = kind == "CONTAINER"
         let payload = ManualTripPayload(
             kind: kind,
-            containerNumber: isBareChassis ? nil : containerNumber,
-            containerType: isBareChassis ? nil : containerType,
-            equipmentType: isBareChassis ? nil : equipmentType,
-            chassisNumber: trimmedChassis.isEmpty ? nil : trimmedChassis,
-            isLoaded: isBareChassis ? false : isLoaded,
-            sealNumber: (isBareChassis || !isLoaded || trimmedSeal.isEmpty) ? nil : trimmedSeal,
+            containerNumber: carriesBox ? containerNumber : nil,
+            containerType: carriesBox ? containerType : nil,
+            equipmentType: carriesBox ? equipmentType : nil,
+            chassisNumber: isBobtail || trimmedChassis.isEmpty ? nil : trimmedChassis,
+            isLoaded: carriesBox && isLoaded,
+            sealNumber: (!carriesBox || !isLoaded || trimmedSeal.isEmpty) ? nil : trimmedSeal,
             originLocationId: originId,
             destinationLocationId: destinationId,
-            customer: trimmedCustomer.isEmpty ? nil : trimmedCustomer,
+            customer: isBobtail || trimmedCustomer.isEmpty ? nil : trimmedCustomer,
             pickedUpAt: ISO8601DateFormatter().string(from: pickedUpAt),
             droppedOffAt: ISO8601DateFormatter().string(from: droppedOffAt),
             notes: trimmedNotes.isEmpty ? nil : trimmedNotes,

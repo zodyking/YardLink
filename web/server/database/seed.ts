@@ -418,7 +418,7 @@ async function main() {
     {
       number: containerNumber('TGHU', '731004'),
       containerType: 'CMA' as const,
-      equipmentType: 'DRY_40' as const,
+      equipmentType: 'HC_40' as const,
       isLoaded: false,
       containerStatus: 'AVAILABLE' as const,
       activePoolState: 'AT_LOCATION' as const,
@@ -428,7 +428,7 @@ async function main() {
     {
       number: containerNumber('CAIU', '298455'),
       containerType: 'TROPICAL' as const,
-      equipmentType: 'REEFER' as const,
+      equipmentType: 'HC_40' as const,
       isLoaded: true,
       containerStatus: 'AVAILABLE' as const,
       activePoolState: 'AT_LOCATION' as const,
@@ -442,7 +442,7 @@ async function main() {
     {
       number: containerNumber('HLXU', '884560'),
       containerType: 'CMA' as const,
-      equipmentType: 'DRY_40' as const,
+      equipmentType: 'HC_40' as const,
       isLoaded: false,
       containerStatus: 'LOADING' as const,
       activePoolState: 'AT_LOCATION' as const,
@@ -454,7 +454,7 @@ async function main() {
     {
       number: containerNumber('KOCU', '610233'),
       containerType: 'KING_OCEAN' as const,
-      equipmentType: 'DRY_20' as const,
+      equipmentType: 'HC_20' as const,
       isLoaded: false,
       containerStatus: 'RETURNED' as const,
       activePoolState: 'INACTIVE' as const,
@@ -464,7 +464,7 @@ async function main() {
     {
       number: containerNumber('TCKU', '118902'),
       containerType: 'TROPICAL' as const,
-      equipmentType: 'DRY_40' as const,
+      equipmentType: 'HC_40' as const,
       isLoaded: false,
       containerStatus: 'AT_YARD' as const,
       activePoolState: 'AT_LOCATION' as const,
@@ -484,7 +484,7 @@ async function main() {
     {
       number: containerNumber('ZIMU', '773401'),
       containerType: 'ZIM' as const,
-      equipmentType: 'DRY_20' as const,
+      equipmentType: 'HC_20' as const,
       isLoaded: false,
       containerStatus: 'AVAILABLE' as const,
       activePoolState: 'AT_LOCATION' as const,

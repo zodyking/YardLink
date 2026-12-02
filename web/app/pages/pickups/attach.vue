@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ACTIVE_POOL_LABELS, CONTAINER_TYPES, CONTAINER_TYPE_LABELS, PICKUP_EQUIPMENT_SIZES, PICKUP_EQUIPMENT_SIZE_LABELS } from '#shared/utils/domain'
+import { ACTIVE_POOL_LABELS, CONTAINER_TYPES, CONTAINER_TYPE_LABELS, EQUIPMENT_TYPES, EQUIPMENT_TYPE_SHORT } from '#shared/utils/domain'
 import type { ContainerType, EquipmentType } from '#shared/utils/domain'
 import {
   formatChassisNumber,
@@ -490,7 +490,7 @@ async function onPhoto(dataUrl: string) {
         <span class="wiz-label">Container size</span>
         <div class="wiz-group">
           <button
-            v-for="type in PICKUP_EQUIPMENT_SIZES"
+            v-for="type in EQUIPMENT_TYPES"
             :key="type"
             type="button"
             class="wiz-pick"
@@ -498,7 +498,7 @@ async function onPhoto(dataUrl: string) {
             @click="pickEquipmentType(type)"
           >
             <span class="wiz-pick-main">
-              <b>{{ PICKUP_EQUIPMENT_SIZE_LABELS[type] }}</b>
+              <b>{{ EQUIPMENT_TYPE_SHORT[type] }}</b>
             </span>
             <span
               v-if="equipmentType === type"

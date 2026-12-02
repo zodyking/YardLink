@@ -270,7 +270,7 @@ export async function claimContainerForPickup(tx: DbExecutor, input: ClaimInput)
       numberNormalized,
       checkDigitValid: validation.checkDigitValid,
       containerType: input.containerType,
-      equipmentType: input.equipmentType ?? 'DRY_40',
+      equipmentType: input.equipmentType ?? 'HC_40',
       activePoolState: 'PICKUP_IN_PROGRESS',
       currentDriverId: input.driverId,
       activatedAt: now,

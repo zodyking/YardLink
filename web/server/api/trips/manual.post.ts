@@ -5,7 +5,7 @@ import { requireDriver } from '../../utils/session'
 import { CONTAINER_TYPES, EQUIPMENT_TYPES, TRIP_KINDS } from '#shared/utils/domain'
 
 const schema = z.object({
-  kind: z.enum(TRIP_KINDS),
+  kind: z.enum([...TRIP_KINDS, 'BOBTAIL']),
   containerNumber: z.string().trim().max(20).optional(),
   containerType: z.enum(CONTAINER_TYPES).optional(),
   equipmentType: z.enum(EQUIPMENT_TYPES).optional(),

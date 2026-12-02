@@ -72,7 +72,7 @@ describe('audit equipment cards', () => {
       stage: 'classify',
       containerNumber: 'MSCU4521894',
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
     })
     expect(auditCardNextStage(classified)).toBe('load')
     expect(auditCardBackStage({ ...classified, stage: 'load' })).toBe('classify')
@@ -94,14 +94,14 @@ describe('audit equipment cards', () => {
       containerNumber: 'MSCU4521894',
       chassisNumber: 'TRAC481029',
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: false,
     }))).toEqual({
       kind: 'CONTAINER',
       containerNumber: 'MSCU4521894',
       chassisNumber: 'TRAC481029',
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: false,
       sealNumber: null,
     })
@@ -111,13 +111,13 @@ describe('audit equipment cards', () => {
     expect(auditEquipmentItemFromDraft(draft({
       containerNumber: 'MSCU4521894',
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: true,
     }))).toBeNull()
     expect(auditEquipmentItemFromDraft(draft({
       containerNumber: 'MSCU4521894',
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: true,
       sealNumber: 'SEAL4411',
       stage: 'load',
@@ -126,7 +126,7 @@ describe('audit equipment cards', () => {
       containerNumber: 'MSCU4521894',
       chassisNumber: null,
       containerType: 'TROPICAL',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: true,
       sealNumber: 'SEAL4411',
     })
@@ -153,13 +153,13 @@ describe('audit equipment cards', () => {
     const first = draft({
       containerNumber: 'MSCU4521894',
       containerType: 'ZIM',
-      equipmentType: 'DRY_20',
+      equipmentType: 'HC_20',
       isLoaded: false,
     })
     const copy = draft({
       containerNumber: 'MSCU 452189-4',
       containerType: 'CMA',
-      equipmentType: 'DRY_40',
+      equipmentType: 'HC_40',
       isLoaded: true,
       sealNumber: 'SEAL9',
     })
@@ -173,7 +173,7 @@ describe('audit equipment cards', () => {
         containerNumber: 'MSCU4521894',
         chassisNumber: null,
         containerType: 'ZIM',
-        equipmentType: 'DRY_20',
+        equipmentType: 'HC_20',
         isLoaded: false,
         sealNumber: null,
       },

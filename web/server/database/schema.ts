@@ -70,17 +70,7 @@ export const containerStatusEnum = pgEnum('container_status', [
   'RETURNED',
 ])
 
-export const equipmentTypeEnum = pgEnum('equipment_type', [
-  'DRY_20',
-  'DRY_40',
-  'HC_40',
-  'HC_45',
-  'REEFER',
-  'TANK',
-  'OPEN_TOP',
-  'FLAT_RACK',
-  'OTHER',
-])
+export const equipmentTypeEnum = pgEnum('equipment_type', ['HC_20', 'HC_40'])
 
 export const chassisStatusEnum = pgEnum('chassis_status', ['AVAILABLE', 'IN_USE', 'OUT_OF_SERVICE'])
 
@@ -437,7 +427,7 @@ export const containers = pgTable('containers', {
 
   /** Business classification — distinct from equipment size/type (spec 5.1). */
   containerType: containerTypeEnum('container_type').notNull(),
-  equipmentType: equipmentTypeEnum('equipment_type').notNull().default('DRY_40'),
+  equipmentType: equipmentTypeEnum('equipment_type').notNull().default('HC_40'),
   isLoaded: boolean('is_loaded').notNull().default(false),
   /**
    * Where the box sits in the current service life (customer drop-off →

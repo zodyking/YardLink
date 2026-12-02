@@ -116,15 +116,6 @@ struct TripList: Decodable {
     let gapResolutions: [TripGapAnswer]?
 }
 
-/// What answering a gap sends back. A genuinely missing trip is no longer
-/// resolved here — the driver records it for real (POST /api/trips/manual)
-/// — so a confirmed gap is always a bobtail.
-struct GapResolutionResult: Decodable {
-    let priorTripId: String
-    let nextTripId: String
-    let resolution: String
-}
-
 /// A break in the chain of trips: the earlier one ended somewhere other than
 /// where the later one started. Either a trip was not recorded, or the
 /// driver moved the tractor alone (a bobtail).
@@ -137,6 +128,10 @@ struct TripGap: Identifiable, Hashable {
     /// whenever both trips name a real location, not just free text.
     let fromLocationId: String?
     let toLocationId: String?
+    /// When the earlier trip ended and the later one began: the window the
+    /// missing move fits in, used to suggest its times.
+    let endedAt: Date?
+    let resumedAt: Date?
 
     var id: String { "\(priorTripId):\(nextTripId)" }
 
@@ -167,7 +162,9 @@ struct TripGap: Identifiable, Hashable {
                 fromName: fromName.isEmpty ? "Unknown stop" : fromName,
                 toName: toName.isEmpty ? "Unknown stop" : toName,
                 fromLocationId: prior.destinationLocationId,
-                toLocationId: next.originLocationId
+                toLocationId: next.originLocationId,
+                endedAt: prior.droppedOffAt ?? prior.completedAt,
+                resumedAt: next.pickedUpAt ?? next.createdAt
             ))
         }
         return gaps
@@ -773,18 +770,7 @@ enum Words {
     }
 
     static func size(_ type: String?) -> String? {
-        switch type {
-        case "DRY_20": return "20' Dry"
-        case "DRY_40": return "40' Dry"
-        case "HC_40": return "40' HC"
-        case "HC_45": return "45' HC"
-        case "REEFER": return "Reefer"
-        case "TANK": return "Tank"
-        case "OPEN_TOP": return "Open top"
-        case "FLAT_RACK": return "Flat rack"
-        case "OTHER": return "Other"
-        default: return nil
-        }
+        EquipmentChoices.sizes.first { $0.value == type }?.label
     }
 
     static func containerStatus(_ status: String?) -> String? {

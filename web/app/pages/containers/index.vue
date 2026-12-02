@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   CONTAINER_TYPE_LABELS,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
 } from '#shared/utils/domain'
 import type { ContainerType, EquipmentType, LocationType } from '#shared/utils/domain'
 import { formatChassisNumber, formatContainerNumber } from '#shared/utils/iso6346'
@@ -63,7 +63,7 @@ function equipmentLabel(item: EquipmentHit) {
   if (item.kind === 'CHASSIS') return 'Bare chassis'
   const parts = [
     item.containerType ? CONTAINER_TYPE_LABELS[item.containerType] : null,
-    item.equipmentType ? pickupEquipmentSizeLabel(item.equipmentType) : null,
+    item.equipmentType ? equipmentSizeLabel(item.equipmentType) : null,
     item.isLoaded ? 'Loaded' : 'Empty',
     item.locationName,
   ].filter(Boolean)

@@ -7,7 +7,7 @@ const schema = z.object({
   eventId: z.string().uuid('An idempotency key is required.'),
   containerNumber: z.string().trim().min(1),
   containerType: z.enum(CONTAINER_TYPES),
-  equipmentType: z.enum(EQUIPMENT_TYPES).default('DRY_40'),
+  equipmentType: z.enum(EQUIPMENT_TYPES).default('HC_40'),
   isLoaded: z.boolean(),
   sealNumber: z.string().trim().max(60).nullish(),
   chassisNumber: z.string().trim().max(40).nullish(),

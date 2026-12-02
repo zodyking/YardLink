@@ -25,9 +25,7 @@ import {
   EQUIPMENT_TYPE_LABELS,
   EQUIPMENT_TYPE_SHORT,
   EQUIPMENT_TYPES,
-  PICKUP_EQUIPMENT_SIZE_LABELS,
-  PICKUP_EQUIPMENT_SIZES,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
   EVENT_GLYPH,
   EVENT_TYPE_LABELS,
   EVENT_TYPES,
@@ -136,16 +134,10 @@ describe('domain vocabulary integrity', () => {
     expectUnionKeysMatch(EQUIPMENT_TYPES, EQUIPMENT_TYPE_LABELS, EQUIPMENT_LENGTH_FT, EQUIPMENT_TYPE_SHORT)
   })
 
-  it('limits new-container size picks to 20ft and 40ft', () => {
-    expect(PICKUP_EQUIPMENT_SIZES).toEqual(['DRY_20', 'DRY_40'])
-    expectUnionKeysMatch(PICKUP_EQUIPMENT_SIZES, PICKUP_EQUIPMENT_SIZE_LABELS)
-    for (const size of PICKUP_EQUIPMENT_SIZES) {
-      expect(EQUIPMENT_TYPES).toContain(size)
-    }
-    expect(pickupEquipmentSizeLabel('DRY_20')).toBe('20ft')
-    expect(pickupEquipmentSizeLabel('DRY_40')).toBe('40ft')
-    expect(pickupEquipmentSizeLabel('HC_40')).toBe('40ft')
-    expect(pickupEquipmentSizeLabel('TANK')).toBe('20ft')
+  it('runs only 20 and 40 foot high cubes', () => {
+    expect(EQUIPMENT_TYPES).toEqual(['HC_20', 'HC_40'])
+    expect(equipmentSizeLabel('HC_20')).toBe(`20' HC`)
+    expect(equipmentSizeLabel('HC_40')).toBe(`40' HC`)
   })
 
   it('keeps TRIP_KINDS in lockstep with labels', () => {

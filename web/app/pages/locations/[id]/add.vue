@@ -2,10 +2,10 @@
 import {
   CONTAINER_TYPES,
   CONTAINER_TYPE_LABELS,
-  PICKUP_EQUIPMENT_SIZES,
-  PICKUP_EQUIPMENT_SIZE_LABELS,
+  EQUIPMENT_TYPES,
+  EQUIPMENT_TYPE_SHORT,
   TRIP_KIND_LABELS,
-  pickupEquipmentSizeLabel,
+  equipmentSizeLabel,
 } from '#shared/utils/domain'
 import type { ContainerType, EquipmentType, TripKind } from '#shared/utils/domain'
 import {
@@ -594,7 +594,7 @@ async function onPhoto(dataUrl: string) {
       <span class="wiz-label">Container size</span>
       <div class="wiz-group">
         <button
-          v-for="type in PICKUP_EQUIPMENT_SIZES"
+          v-for="type in EQUIPMENT_TYPES"
           :key="type"
           type="button"
           class="wiz-pick"
@@ -602,7 +602,7 @@ async function onPhoto(dataUrl: string) {
           @click="pickEquipmentType(type)"
         >
           <span class="wiz-pick-main">
-            <b>{{ PICKUP_EQUIPMENT_SIZE_LABELS[type] }}</b>
+            <b>{{ EQUIPMENT_TYPE_SHORT[type] }}</b>
           </span>
           <span
             v-if="equipmentType === type"
@@ -659,7 +659,7 @@ async function onPhoto(dataUrl: string) {
           <span class="wiz-row-label">Box</span>
           <span class="flex-1 text-[var(--color-ink-700)]">
             {{ containerType ? CONTAINER_TYPE_LABELS[containerType] : '—' }}
-            · {{ equipmentType ? pickupEquipmentSizeLabel(equipmentType) : '—' }}
+            · {{ equipmentType ? equipmentSizeLabel(equipmentType) : '—' }}
             · {{ isLoaded === true ? 'Loaded' : 'Empty' }}
           </span>
         </div>
