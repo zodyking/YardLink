@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import QuickLook
 import SwiftUI
 
@@ -10,6 +11,7 @@ struct MoreView: View {
     @State private var emailAvailable = true
     @State private var savingTopic: String?
     @State private var emailError: String?
+    @State private var connection: AccountInfo.Connection?
     @State private var exporting = false
     @State private var exportedFile: URL?
     @State private var exportError: String?
@@ -26,100 +28,78 @@ struct MoreView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                PageHeader("More")
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    PageHeader("More")
 
-                Section("Account") {
-                    LabeledContent("Name", value: user.fullName)
-                    LabeledContent("Role", value: user.roleLabel)
-                    LabeledContent("Email", value: user.email)
-                    NavigationLink {
-                        AccountSettingsView(user: user)
-                    } label: {
-                        Label("Account Settings", systemImage: "person.crop.circle")
-                    }
-                }
-                if !emailTopics.isEmpty {
-                    Section {
+                    profileCard
+
+                    SectionTitle(text: "Notifications")
+                    VStack(spacing: 0) {
                         ForEach(emailTopics, id: \.self) { topic in
-                            Toggle(isOn: emailBinding(for: topic)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.topicLabel(topic))
-                                    Text(Self.topicHint(topic))
-                                        .font(.caption)
-                                        .foregroundColor(Brand.muted)
-                                }
+                            MoreRow(symbol: "envelope.fill", title: Self.topicLabel(topic)) {
+                                Toggle(Self.topicLabel(topic), isOn: emailBinding(for: topic))
+                                    .labelsHidden()
+                                    .disabled(savingTopic != nil)
                             }
-                            .disabled(savingTopic != nil)
+                            Divider().padding(.leading, 52)
                         }
-                        if let emailError {
-                            Text(emailError)
-                                .font(.footnote)
-                                .foregroundColor(Brand.danger)
-                        }
-                    } header: {
-                        Text("Email Me About")
-                    } footer: {
-                        Text(emailAvailable
-                            ? "Work, messages and account news always show up in Yard Link. Turn on email to get a copy at \(user.email) as well."
-                            : "Your company has not set up email in Yard Link yet, so nothing is emailed. Your choices are saved for when it is.")
-                    }
-                }
-                Section {
-                    Toggle(isOn: $voicePrompts) {
-                        Label("Talk Back (Text to Speech)", systemImage: "speaker.wave.2.fill")
-                    }
-                } header: {
-                    Text("Talk Back")
-                } footer: {
-                    Text("Yard Link speaks when you sign in, when you are about a mile from the drop-off, and when you pull in. Music lowers while it talks.")
-                }
-                Section("Employer") {
-                    LabeledContent("Company", value: user.companyName)
-                    if let server = model.serverURL {
-                        LabeledContent("Server", value: server.host ?? server.absoluteString)
-                        Link(destination: server) {
-                            Label("Open Yard Link on the web", systemImage: "safari")
+                        MoreRow(symbol: "speaker.wave.2.fill", title: "Talk Back") {
+                            Toggle("Talk Back", isOn: $voicePrompts).labelsHidden()
                         }
                     }
-                }
-                Section {
-                    Button {
-                        Task { await exportLocations() }
-                    } label: {
-                        Label(exporting ? "Preparing…" : "Export Locations", systemImage: "square.and.arrow.down")
+                    .cardSurface()
+                    if let emailError {
+                        Text(emailError).font(.footnote).foregroundColor(Brand.danger)
+                    } else if !emailTopics.isEmpty && !emailAvailable {
+                        Text("Email isn't set up for your company yet; your choices are saved for when it is.")
+                            .font(.footnote)
+                            .foregroundColor(Brand.muted)
                     }
-                    .disabled(exporting)
+
+                    SectionTitle(text: "Employer Connection")
+                    EmployerConnectionCard(companyName: user.companyName, connection: connection)
+
+                    SectionTitle(text: "Tools")
+                    VStack(spacing: 0) {
+                        Button {
+                            Task { await exportLocations() }
+                        } label: {
+                            MoreRow(symbol: "square.and.arrow.down", title: exporting ? "Preparing…" : "Export Locations") {
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(Brand.muted)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(exporting)
+                    }
+                    .cardSurface()
                     if let exportError {
                         Text(exportError).font(.footnote).foregroundColor(Brand.danger)
                     }
-                    NavigationLink {
-                        ClearRecordsView()
-                    } label: {
-                        Label("Clear Records", systemImage: "trash")
+
+                    VStack(spacing: 12) {
+                        Button("Sign Out") { Task { await model.signOut() } }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Button("Disconnect From Employer") { confirmingDisconnect = true }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Brand.danger)
+                            .frame(minHeight: 44)
+                        Text("Yard Link \(version)")
+                            .font(.caption)
+                            .foregroundColor(Brand.muted)
                     }
-                } footer: {
-                    Text("Name, address, phones and contacts as a spreadsheet you can share.")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
                 }
-                Section {
-                    Button("Sign Out") {
-                        Task { await model.signOut() }
-                    }
-                    Button("Disconnect From Employer", role: .destructive) {
-                        confirmingDisconnect = true
-                    }
-                } footer: {
-                    Text("Yard Link \(version)")
-                }
+                .padding(16)
+                .padding(.bottom, 80)
             }
-            .scrollContentBackground(.hidden)
             .screenBackground()
             .brandScreen()
             .quickLookPreview($exportedFile)
-            .task { await loadEmailPrefs() }
+            .task { await loadAccount() }
             .confirmPrompt(
                 "Disconnect from \(user.companyName)?",
                 message: "You will be signed out and will need to scan an employer code again.",
@@ -133,6 +113,52 @@ struct MoreView: View {
                 path = NavigationPath()
             }
         }
+    }
+
+    /// Who is signed in, with the way into their account settings.
+    private var profileCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Text(initials)
+                    .font(.title3.weight(.bold))
+                    .foregroundColor(.white)
+                    .frame(width: 56, height: 56)
+                    .background(Brand.navy)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(user.fullName)
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(Brand.navy)
+                    Text("\(user.roleLabel) · \(user.companyName)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Brand.ink)
+                    Text(user.email)
+                        .font(.footnote)
+                        .foregroundColor(Brand.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            Divider()
+            NavigationLink {
+                AccountSettingsView(user: user)
+            } label: {
+                MoreRow(symbol: "person.crop.circle", title: "Account Settings") {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Brand.muted)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .cardSurface()
+    }
+
+    private var initials: String {
+        let letters = [user.firstName.first, user.lastName.first].compactMap { $0 }
+        return letters.isEmpty ? "?" : String(letters).uppercased()
     }
 
     /// Fetch the location directory and open it, ready to share.
@@ -155,19 +181,10 @@ struct MoreView: View {
 
     private static func topicLabel(_ topic: String) -> String {
         switch topic {
-        case "assignments": return "Work assignments"
-        case "messages": return "New messages"
-        case "signups": return "New accounts to approve"
-        default: return topic.capitalized
-        }
-    }
-
-    private static func topicHint(_ topic: String) -> String {
-        switch topic {
-        case "assignments": return "When dispatch assigns or changes your work for a day."
-        case "messages": return "When someone writes to you and you have not read it yet."
-        case "signups": return "When someone signs up and is waiting for a dispatcher."
-        default: return ""
+        case "assignments": return "Email work assignments"
+        case "messages": return "Email new messages"
+        case "signups": return "Email new sign-ups"
+        default: return "Email \(topic)"
         }
     }
 
@@ -178,13 +195,14 @@ struct MoreView: View {
         )
     }
 
-    private func loadEmailPrefs() async {
+    private func loadAccount() async {
         guard let api = model.api else { return }
         do {
             let account: AccountInfo = try await api.get("/api/account")
             emailTopics = account.notifications.emailTopics
             emailPrefs = account.notifications.emailPrefs
             emailAvailable = account.notifications.emailAvailable
+            connection = account.connection
         } catch {
             _ = model.handle(error)
         }
@@ -206,5 +224,120 @@ struct MoreView: View {
             emailError = model.handle(error)
         }
         savingTopic = nil
+    }
+}
+
+/// One line in a More card: an icon, a title, and whatever sits on the right.
+private struct MoreRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundColor(Brand.linkBlue)
+                .frame(width: 24)
+            Text(title)
+                .font(.body)
+                .foregroundColor(Brand.navy)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+        .contentShape(Rectangle())
+    }
+}
+
+/// How a coworker joins this employer: the QR code to scan, the join code to
+/// type at sign-up, and the connection link to send.
+private struct EmployerConnectionCard: View {
+    let companyName: String
+    let connection: AccountInfo.Connection?
+
+    @State private var copied: String?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "building.2.fill")
+                    .foregroundColor(Brand.linkBlue)
+                Text(companyName)
+                    .font(.headline)
+                    .foregroundColor(Brand.navy)
+                Spacer(minLength: 0)
+            }
+
+            if let connection {
+                if let qr = Self.qrImage(connection.link) {
+                    Image(uiImage: qr)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 180, height: 180)
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Brand.line, lineWidth: 1))
+                        .accessibilityLabel("Employer connection QR code")
+                }
+                Text("Scan to connect")
+                    .font(.footnote)
+                    .foregroundColor(Brand.muted)
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("JOIN CODE")
+                            .font(.caption2.weight(.bold))
+                            .tracking(0.8)
+                            .foregroundColor(Brand.muted)
+                        Text(connection.joinCode)
+                            .font(.system(.title3, design: .monospaced).weight(.bold))
+                            .foregroundColor(Brand.navy)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 8)
+                    copyButton(connection.joinCode, label: "Copy")
+                }
+                .padding(14)
+                .background(Brand.mist)
+                .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
+
+                copyButton(connection.link, label: "Copy Connection Link", wide: true)
+            } else {
+                ProgressView().frame(height: 80)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .cardSurface()
+    }
+
+    private func copyButton(_ text: String, label: String, wide: Bool = false) -> some View {
+        Button {
+            UIPasteboard.general.string = text
+            copied = text
+            Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if copied == text { copied = nil }
+            }
+        } label: {
+            Label(copied == text ? "Copied" : label, systemImage: copied == text ? "checkmark" : "doc.on.doc")
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .fixedSize(horizontal: !wide, vertical: false)
+    }
+
+    /// The connection link drawn as a QR code, crisp at any size.
+    private static func qrImage(_ text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cgImage = CIContext().createCGImage(output, from: output.extent)
+        else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }

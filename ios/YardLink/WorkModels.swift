@@ -1040,44 +1040,6 @@ struct CsxListParse: Decodable {
     let leftoverPickups: [String]
 }
 
-// MARK: - Clearing records
-
-struct ResetCounts: Decodable {
-    let locations: Int
-    let containers: Int
-    let trips: Int
-    let chassis: Int
-    let documents: Int
-    let tasks: Int
-    let trucks: Int
-    let users: Int
-
-    func count(_ id: String) -> Int {
-        switch id {
-        case "locations": return locations
-        case "containers": return containers
-        case "trips": return trips
-        case "chassis": return chassis
-        case "documents": return documents
-        case "tasks": return tasks
-        case "trucks": return trucks
-        default: return users
-        }
-    }
-}
-
-/// What can be cleared, in the server's order and wording.
-let resetTargets: [(id: String, label: String, hint: String)] = [
-    ("locations", "Customers and locations", "Yards, terminals and customer sites"),
-    ("containers", "Containers", "Boxes and their history"),
-    ("trips", "Trips", "Pickups, drop-offs and movement history"),
-    ("chassis", "Chassis", "Company chassis records"),
-    ("documents", "Documents", "EIRs, PODs and uploads"),
-    ("tasks", "Tasks", "Assigned dispatch cards and driver notes"),
-    ("trucks", "Trucks", "Company trucks"),
-    ("users", "Users", "Other accounts. Yours stays."),
-]
-
 // MARK: - Fuel receipts
 
 /// What the server read off a just-snapped receipt photo. A starting point

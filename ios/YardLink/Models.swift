@@ -106,6 +106,13 @@ struct AccountInfo: Decodable {
         let emailPrefs: [String: Bool]
     }
 
+    /// What a coworker needs to join this employer: the connection link the
+    /// QR code holds, and the join code typed when creating an account.
+    struct Connection: Decodable {
+        let link: String
+        let joinCode: String
+    }
+
     /// What a driver's time card is filled in from.
     struct DriverDetails: Decodable {
         let cdlNumber: String?
@@ -119,6 +126,7 @@ struct AccountInfo: Decodable {
     let mobileNumber: String?
     let driver: DriverDetails?
     let notifications: Notifications
+    let connection: Connection?
 }
 
 struct EmailPrefsResult: Decodable {
