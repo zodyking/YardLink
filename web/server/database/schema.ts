@@ -982,6 +982,74 @@ export const bridgeCrossingSnapshots = pgTable('bridge_crossing_snapshots', {
 ])
 
 /* ============================================================
+   Corridor watches (Valhalla truck routes + Google live traffic)
+   A company's own chosen routes. Valhalla builds the truck route line
+   (kept on the corridor, rebuilt when the truck profile changes); Google
+   times it on a schedule, and every check is one snapshot row, kept about
+   five weeks for the charts and "usual for this hour" times.
+   ============================================================ */
+
+export const trafficCorridors = pgTable('traffic_corridors', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  origin: jsonb('origin').$type<{ label: string, latitude: number, longitude: number }>().notNull(),
+  destination: jsonb('destination').$type<{ label: string, latitude: number, longitude: number }>().notNull(),
+  via: jsonb('via').$type<Array<{ label: string, latitude: number, longitude: number }>>().notNull().default([]),
+  /** Valhalla's truck route, [[lat, lon], …], thinned for the map and for pinning Google to it. */
+  geometry: jsonb('geometry').$type<Array<[number, number]>>().notNull().default([]),
+  lengthMeters: integer('length_meters').notNull().default(0),
+  /** Valhalla's truck time with no traffic. */
+  truckFreeFlowSeconds: integer('truck_free_flow_seconds').notNull().default(0),
+  /** The truck profile the route was built with; a different one rebuilds it on the next check. */
+  routeProfileKey: text('route_profile_key').notNull().default(''),
+  enabled: boolean('enabled').notNull().default(true),
+  /** Where live traffic comes from: GOOGLE (Routes API, counts toward the free allowance) or SENSORS (Traffic Engine, NYC DOT, free). */
+  source: text('source').notNull().default('GOOGLE'),
+  /** The matching corridor in the Traffic Engine, for SENSORS corridors. */
+  engineCorridorId: integer('engine_corridor_id'),
+  /** NYC DOT links along the route, with the stretch each covers. */
+  sensorMatches: jsonb('sensor_matches').$type<unknown[]>().notNull().default([]),
+  /** Share of the route the matched links cover, 0–1. */
+  sensorCoverage: real('sensor_coverage'),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  lastPolledAt: utc('last_polled_at'),
+  lastError: text('last_error'),
+  createdAt: utc('created_at').notNull().defaultNow(),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+}, t => [
+  index('traffic_corridors_company_idx').on(t.companyId),
+])
+
+export const trafficCorridorSnapshots = pgTable('traffic_corridor_snapshots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  corridorId: uuid('corridor_id').notNull().references(() => trafficCorridors.id, { onDelete: 'cascade' }),
+  /** Google's live, traffic-aware drive time along the corridor. */
+  travelTimeSeconds: integer('travel_time_seconds').notNull(),
+  /** Google's time for the same route with no traffic. */
+  staticSeconds: integer('static_seconds').notNull(),
+  /** Valhalla's truck time, slowed by today's traffic factor. */
+  truckEtaSeconds: integer('truck_eta_seconds').notNull(),
+  delaySeconds: integer('delay_seconds').notNull().default(0),
+  distanceMeters: integer('distance_meters').notNull().default(0),
+  /** 1 free flow · 2 slow · 3 moderate · 4 heavy */
+  level: integer('level').notNull().default(1),
+  /** Each stretch between waypoints: line indices, level and times. */
+  segments: jsonb('segments').$type<unknown[]>().notNull().default([]),
+  source: text('source').notNull().default('GOOGLE'),
+  /** SENSORS only: share of the route a live sensor timed this check. */
+  coverage: real('coverage'),
+  /** SENSORS only: 511NY incidents near the route, as the engine matched them. */
+  incidents: jsonb('incidents').$type<unknown[]>().notNull().default([]),
+  /** ok · not_configured · error · stale — an empty list only means "clear" when ok. */
+  incidentStatus: text('incident_status'),
+  recordedAt: utc('recorded_at').notNull().defaultNow(),
+}, t => [
+  index('traffic_corridor_snapshots_corridor_idx').on(t.corridorId, t.recordedAt),
+  index('traffic_corridor_snapshots_recorded_idx').on(t.recordedAt),
+])
+
+/* ============================================================
    Inferred types
    ============================================================ */
 
@@ -1004,6 +1072,8 @@ export type DispatchTask = typeof dispatchTasks.$inferSelect
 export type DriverTimeCard = typeof driverTimeCards.$inferSelect
 export type TripArrival = typeof tripArrivals.$inferSelect
 export type BridgeCrossingSnapshot = typeof bridgeCrossingSnapshots.$inferSelect
+export type TrafficCorridor = typeof trafficCorridors.$inferSelect
+export type TrafficCorridorSnapshot = typeof trafficCorridorSnapshots.$inferSelect
 
 export type NewContainer = typeof containers.$inferInsert
 export type NewContainerEvent = typeof containerEvents.$inferInsert

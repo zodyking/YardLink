@@ -6,6 +6,7 @@ import SwiftUI
 struct ToolsView: View {
     @Environment(\.dismiss) private var dismiss
     let bridgeCrossingTimesEnabled: Bool
+    let trafficCorridorsEnabled: Bool
     /// The container on the trip in hand, if there is one; Check CSX offers it.
     let tripContainer: TripContainer?
 
@@ -58,6 +59,16 @@ struct ToolsView: View {
                             detail: "Live NY/NJ crossing times, and whether they're trending better or worse."
                         ) {
                             BridgeCrossingsListView()
+                        }
+                    }
+
+                    if trafficCorridorsEnabled {
+                        row(
+                            icon: "map.fill",
+                            title: "Corridor Watches",
+                            detail: "Live traffic on the routes you watch, on a map, with history."
+                        ) {
+                            TrafficCorridorsListView()
                         }
                     }
                 }

@@ -274,6 +274,13 @@
       "when": 1797000000000,
       "tag": "0038_mend_container_chassis",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0039_traffic_corridors",
+      "breakpoints": true
     }
   ]
 }

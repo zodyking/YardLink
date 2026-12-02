@@ -84,8 +84,10 @@ final class ArrivalWatch: NSObject, ObservableObject {
             return
         }
         Task { [weak self] in
-            guard let placemark = try? await CLGeocoder().geocodeAddressString(address).first,
-                  let point = placemark.location?.coordinate else { return }
+            // The Yard Link server's geocoder, so the phone asks nobody else.
+            guard let api = SharedStore.serverURL.map({ APIClient(baseURL: $0) }),
+                  let reply: GeocodeSearchReply = try? await api.get("/api/geocode/search", query: ["q": address, "limit": "1"]),
+                  let point = reply.results.first else { return }
             let site = WatchedSite(
                 locationId: id,
                 name: destination.name ?? "this stop",

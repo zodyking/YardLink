@@ -1,0 +1,10 @@
+data
+.venv
+__pycache__
+**/__pycache__
+.pytest_cache
+.git
+compose.override.yaml
+.env
+*.sqlite3*
+service-token

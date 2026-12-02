@@ -1171,3 +1171,203 @@ struct BridgeCrossingDetail: Decodable {
     let history: [BridgeCrossingHistoryPoint]
     let lastUpdated: Date?
 }
+
+// MARK: - Corridor watches
+
+/// A point a corridor starts, ends or passes through.
+struct CorridorPlace: Codable, Hashable {
+    let label: String
+    let latitude: Double
+    let longitude: Double
+}
+
+/// One stretch between two of Google's waypoints, as indices into the corridor's line.
+struct CorridorSegment: Decodable, Hashable {
+    let startIndex: Int
+    let endIndex: Int
+    /// 1 free flow · 2 slow · 3 moderate · 4 heavy
+    let level: Int
+    let durationSeconds: Int
+    let staticSeconds: Int
+}
+
+struct CorridorLatest: Decodable, Hashable {
+    /// Google's live drive time along the truck route.
+    let travelTimeSeconds: Int
+    /// The same route with no traffic.
+    let staticSeconds: Int
+    /// Valhalla's truck time, slowed by today's traffic.
+    let truckEtaSeconds: Int
+    let delaySeconds: Int
+    let level: Int
+    let trend: BridgeCrossingTrend
+    /// Average for this weekday and hour from earlier weeks, once there's enough history.
+    let usualSeconds: Int?
+    let recordedAt: Date
+}
+
+/// Where a corridor's live traffic comes from.
+enum CorridorSource: String, Codable, Hashable {
+    /// Google Maps (counts toward the free monthly allowance).
+    case google = "GOOGLE"
+    /// NYC DOT speed sensors through the Traffic Engine (free, NYC roads only).
+    case sensors = "SENSORS"
+}
+
+/// A 511NY incident near a sensor corridor's route.
+struct CorridorIncident: Decodable, Hashable {
+    let type: String
+    let description: String
+    let road: String
+    let direction: String
+    let latitude: Double
+    let longitude: Double
+    /// road_and_direction_match, or possible when the feed's road or direction is broad.
+    let match: String
+    let distanceMeters: Double
+}
+
+struct TrafficCorridor: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let source: CorridorSource
+    /// Sensors: share of the route NYC DOT links cover, 0–1.
+    let sensorCoverage: Double?
+    /// Sensors: share a live sensor timed in the latest check.
+    let liveCoverage: Double?
+    let incidents: [CorridorIncident]
+    /// ok · not_configured · error · stale — an empty list only means "clear" when ok.
+    let incidentStatus: String?
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+    /// [[latitude, longitude], …] — Valhalla's truck route.
+    let geometry: [[Double]]
+    let lengthMeters: Int
+    let truckFreeFlowSeconds: Int
+    let enabled: Bool
+    let lastError: String?
+    let lastPolledAt: Date?
+    let canEdit: Bool
+    let latest: CorridorLatest?
+    /// Live minutes over the last 6 hours.
+    let spark: [Double]
+    let segments: [CorridorSegment]
+}
+
+struct TrafficCorridorList: Decodable {
+    let corridors: [TrafficCorridor]
+    let lastUpdated: Date?
+    let intervalMinutes: Int
+    let checkingNow: Bool
+    let activeStartHour: Int
+    let activeEndHour: Int
+    let googleReady: Bool
+    let canCheckNow: Bool
+}
+
+struct CorridorHistoryPoint: Decodable, Identifiable, Hashable {
+    let recordedAt: Date
+    let travelTimeSeconds: Int
+    let staticSeconds: Int
+    let truckEtaSeconds: Int
+
+    var id: Date { recordedAt }
+}
+
+struct CorridorStats: Decodable, Hashable {
+    let minSeconds: Int
+    let maxSeconds: Int
+    let averageSeconds: Int
+    let checks: Int
+}
+
+struct CorridorHourly: Decodable, Identifiable, Hashable {
+    let hour: Int
+    let averageSeconds: Int
+    let samples: Int
+
+    var id: Int { hour }
+}
+
+struct TrafficCorridorDetail: Decodable {
+    let corridor: TrafficCorridor
+    let range: String
+    let history: [CorridorHistoryPoint]
+    let stats: CorridorStats?
+    let byHour: [CorridorHourly]
+}
+
+/// Valhalla's truck route for a corridor being drawn. Free to ask for.
+struct CorridorRoutePreview: Decodable {
+    struct Route: Decodable {
+        let geometry: [[Double]]
+        let lengthMeters: Int
+        let durationSeconds: Int
+        let warnings: [String]
+    }
+    let route: Route
+    /// How much of the route NYC DOT sensors cover; nil when the sensor source isn't available.
+    let sensorCoverage: Double?
+}
+
+struct CorridorRouteRequest: Encodable {
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+}
+
+struct CorridorCreateRequest: Encodable {
+    let name: String
+    let origin: CorridorPlace
+    let destination: CorridorPlace
+    let via: [CorridorPlace]
+    let source: CorridorSource
+}
+
+struct CorridorPatchRequest: Encodable {
+    var name: String?
+    var enabled: Bool?
+}
+
+struct CorridorDeleteReply: Decodable {
+    let ok: Bool
+}
+
+// MARK: - Server-side maps helpers
+
+/// One address match from the server's geocoder (the phone never asks an outside service).
+struct GeocodeHit: Decodable, Hashable {
+    let displayName: String
+    let latitude: Double
+    let longitude: Double
+    let addressLine1: String?
+    let city: String?
+    let state: String?
+}
+
+struct GeocodeSearchReply: Decodable {
+    let available: Bool
+    let results: [GeocodeHit]
+}
+
+struct GeocodeReverseReply: Decodable {
+    let available: Bool
+    let result: GeocodeHit?
+}
+
+struct RoutingPoint: Encodable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct RoutingEtaRequest: Encodable {
+    let from: RoutingPoint
+    let to: RoutingPoint
+}
+
+/// Truck distance and time from the server's Valhalla.
+struct RoutingEtaReply: Decodable {
+    let meters: Double
+    let seconds: Double
+}

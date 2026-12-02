@@ -20,6 +20,8 @@ Container and yard management for drayage fleets. Drivers work their trips from 
 - **Time cards and documents:** driver time cards and trip documents are stored on your server.
 - **Email, if you want it:** welcome and confirmation emails for new accounts, and optional copies of work assignments and messages. Each person chooses what they get.
 - **Camera number reading:** the server reads container numbers from photos. No outside recognition service is used.
+- **Corridor watches:** map any route and watch its live traffic on the phone, with a colored map, day and week charts, and the best hour to run it. Valhalla (included in the stack) builds truck-legal routes from your truck profile. Each corridor takes live traffic either from the included Traffic Engine (free NYC DOT speed sensors, plus 511NY incidents) or from Google Maps on a schedule set to stay inside Google's free monthly allowance.
+- **The phone talks only to your server:** map tiles, address search, trip ETAs and traffic all come through your Yard Link server. The only exception is the person-run ShipCSX check, which opens ShipCSX's own site in the app.
 
 ## Deploy with Dokploy
 
@@ -62,6 +64,14 @@ The first wizard step asks for a PostgreSQL connection string, like `postgresql:
 - Your records then live outside the Yard Link installation and stay when you update or redeploy. If the wizard ever appears again after a redeploy, enter the same connection string: Yard Link reconnects and sends you to sign in.
 - To make the connection part of the deployment itself, set `DATABASE_URL` under the service's **Environment** tab in Dokploy instead. The wizard then skips the database step.
 - You can skip the step to try Yard Link. It then uses a built-in database inside the installation, and the wizard warns that this data can be deleted when Yard Link is updated or redeployed.
+
+**Corridor watches (optional)**
+
+1. The compose stack includes Valhalla for truck routing. On its first start it downloads OpenStreetMap data for NY, NJ, CT and PA and builds routing tiles: allow 30–90 minutes and 6–8 GB of memory once. **Settings → System** shows when it is ready. For other states, set `VALHALLA_TILE_URLS` (space-separated Geofabrik `.osm.pbf` links) and `VALHALLA_FORCE_REBUILD=True` in Dokploy's Environment tab, redeploy, then set it back to `False`.
+2. In Google Cloud, create an API key, turn on the **Routes API**, and restrict the key to it. Billing must be on, but checks stay inside the free allowance (5,000 traffic-aware requests a month) unless you choose otherwise.
+3. In **Settings → Routing and traffic**, paste the key, set your truck profile, and pick checking hours. The automatic interval keeps the month free: one corridor checked around the clock is checked every 10 minutes; three corridors checked Monday–Friday 5 am–8 pm are checked every 15 minutes. You can set your own interval; the page shows the monthly request count either way.
+4. Under **Settings → Tools**, turn on **Corridor watches**. It appears on the phone under Tools.
+5. The stack also runs the **Traffic Engine** (`traffic-engine/`), a free source for corridors on NYC roads with NYC DOT speed sensors. When someone adds a corridor, the phone shows how much of the route the sensors cover and offers them as the traffic source. Its token is generated and shared automatically. For 511NY incident reports, get a free key from 511NY and set `YLTE_511NY_KEY` in Dokploy's Environment tab. `YLTE_SOCRATA_APP_TOKEN` (a free NYC Open Data token) is optional.
 
 **Updating**
 
@@ -116,5 +126,6 @@ The iPhone app lives in [`ios/`](ios). Open `ios/YardLink.xcodeproj` in Xcode on
 | :--- | :--- |
 | [`web/`](web) | Server, web console, database migrations, Dockerfile and `docker-compose.yml` |
 | [`ios/`](ios) | The native SwiftUI iPhone app. It holds no business rules and calls the server. |
+| [`traffic-engine/`](traffic-engine) | Traffic Engine (Python): NYC DOT sensors and 511NY incidents for corridor watches |
 | [`docs/`](docs) | Feature reference |
 | [`assets/`](assets) | Logos and brand files |

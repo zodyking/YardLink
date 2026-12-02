@@ -17,6 +17,8 @@ export interface CompanySettings {
   approveNewAccounts: boolean
   /** Shows Bridge Crossing Times under Tools, for the Hudson River crossings. */
   bridgeCrossingTimesEnabled: boolean
+  /** Shows Corridor Watches under Tools: live traffic on routes the company picks (needs a free TomTom key). */
+  trafficCorridorsEnabled: boolean
   /**
    * Printed on the time card PDF in place of the baked-in placeholder
    * numbers/address that shipped with the template. All blank by default —
@@ -33,6 +35,7 @@ const DEFAULTS: CompanySettings = {
   shipcsxDefaultTerminal: '',
   approveNewAccounts: true,
   bridgeCrossingTimesEnabled: false,
+  trafficCorridorsEnabled: false,
   timeCardOfficePhone: '',
   timeCardDispatchPhone: '',
   timeCardReportingLocation: '',
@@ -68,6 +71,9 @@ export function settingsFromRow(raw: Record<string, unknown> | null | undefined)
     bridgeCrossingTimesEnabled: typeof row.bridgeCrossingTimesEnabled === 'boolean'
       ? row.bridgeCrossingTimesEnabled
       : DEFAULTS.bridgeCrossingTimesEnabled,
+    trafficCorridorsEnabled: typeof row.trafficCorridorsEnabled === 'boolean'
+      ? row.trafficCorridorsEnabled
+      : DEFAULTS.trafficCorridorsEnabled,
     timeCardOfficePhone: text(row.timeCardOfficePhone),
     timeCardDispatchPhone: text(row.timeCardDispatchPhone),
     timeCardReportingLocation: text(row.timeCardReportingLocation),
@@ -100,6 +106,7 @@ export async function saveCompanySettings(
   delete next.shipcsxPoll
   if (patch.approveNewAccounts !== undefined) next.approveNewAccounts = patch.approveNewAccounts
   if (patch.bridgeCrossingTimesEnabled !== undefined) next.bridgeCrossingTimesEnabled = patch.bridgeCrossingTimesEnabled
+  if (patch.trafficCorridorsEnabled !== undefined) next.trafficCorridorsEnabled = patch.trafficCorridorsEnabled
   if (patch.timeCardOfficePhone !== undefined) next.timeCardOfficePhone = text(patch.timeCardOfficePhone)
   if (patch.timeCardDispatchPhone !== undefined) next.timeCardDispatchPhone = text(patch.timeCardDispatchPhone)
   if (patch.timeCardReportingLocation !== undefined) next.timeCardReportingLocation = text(patch.timeCardReportingLocation)

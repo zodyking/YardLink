@@ -18,6 +18,15 @@
 #   yardlink-data     photos, documents and the saved database address
 #   yardlink-secrets  generated passwords
 #   yardlink-db       the built-in database (unused with an external one)
+#   yardlink-valhalla truck-routing map tiles (rebuildable; no need to back up)
+#   yardlink-traffic  traffic engine history (NYC DOT sensor readings)
+#
+# Valhalla (truck routing for Corridor Watches) downloads OpenStreetMap data
+# for New York, New Jersey, Connecticut and Pennsylvania on its first start
+# and builds routing tiles from it. That takes 30–90 minutes and about 6–8 GB
+# of memory once; later starts reuse the tiles. To cover other states, set
+# VALHALLA_TILE_URLS in Dokploy's Environment tab to Geofabrik .osm.pbf
+# links (space-separated) and redeploy with force_rebuild.
 
 name: yardlink
 
@@ -42,6 +51,7 @@ services:
         }
         make db-password
         make session-secret
+        make traffic-engine-token
 
   db:
     image: postgres:17-alpine
@@ -81,7 +91,56 @@ services:
       - yardlink-data:/data
       - yardlink-secrets:/run/yardlink:ro
 
+  # Self-hosted truck routing. Only the app talks to it, so it is not published.
+  # The app starts without it; Settings shows when its tiles are ready.
+  valhalla:
+    image: ghcr.io/nilsnolde/docker-valhalla/valhalla:latest
+    restart: unless-stopped
+    environment:
+      tile_urls: ${VALHALLA_TILE_URLS:-https://download.geofabrik.de/north-america/us/new-york-latest.osm.pbf https://download.geofabrik.de/north-america/us/new-jersey-latest.osm.pbf https://download.geofabrik.de/north-america/us/connecticut-latest.osm.pbf https://download.geofabrik.de/north-america/us/pennsylvania-latest.osm.pbf}
+      server_threads: ${VALHALLA_THREADS:-2}
+      serve_tiles: "True"
+      use_tiles_ignore_pbf: "True"
+      force_rebuild: ${VALHALLA_FORCE_REBUILD:-False}
+      build_admins: "True"
+      build_time_zones: "True"
+      build_elevation: "False"
+      build_transit: "False"
+    volumes:
+      - yardlink-valhalla:/custom_files
+
+  # Yard Link Traffic Engine: free NYC DOT speed sensors and optional 511NY
+  # incidents for corridors that choose them. Private: only the app talks to
+  # it, with a token both read from the secrets volume. For incidents, set
+  # YLTE_511NY_KEY in Dokploy's Environment tab.
+  traffic-engine:
+    build:
+      context: ../traffic-engine
+      target: engine
+    image: yardlink-traffic-engine:latest
+    restart: unless-stopped
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    environment:
+      YLTE_TOKEN_FILE: /run/yardlink/traffic-engine-token
+      YLTE_511NY_KEY: ${YLTE_511NY_KEY:-}
+      YLTE_SOCRATA_APP_TOKEN: ${YLTE_SOCRATA_APP_TOKEN:-}
+    volumes:
+      - yardlink-traffic:/data
+      - yardlink-secrets:/run/yardlink:ro
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 512m
+
 volumes:
   yardlink-db:
   yardlink-data:
   yardlink-secrets:
+  yardlink-valhalla:
+  yardlink-traffic:
