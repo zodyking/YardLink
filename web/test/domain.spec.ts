@@ -38,8 +38,6 @@ import {
   ROLES,
   roleHomePath,
   roleLabel,
-  SIGNUP_ROLE_LABELS,
-  SIGNUP_ROLES,
   TRIP_KIND_LABELS,
   TRIP_KINDS,
   TRIP_STATUS_CHIP,
@@ -204,9 +202,5 @@ describe('domain vocabulary integrity', () => {
     expect(ROLES).toEqual(['DRIVER', 'ADMIN'])
     expect(roleHomePath('ADMIN')).toBe('/admin')
     expect(roleLabel('ADMIN')).toBe('Dispatcher')
-  })
-
-  it('keeps SIGNUP_ROLES in lockstep with labels', () => {
-    expectUnionKeysMatch(SIGNUP_ROLES, SIGNUP_ROLE_LABELS)
   })
 })

@@ -1,16 +1,10 @@
 <script setup lang="ts">
 import { formatPhoneInput } from '#shared/utils/phone'
-import {
-  SIGNUP_ROLE_LABELS,
-  SIGNUP_ROLES,
-  type SignupRole,
-} from '#shared/utils/domain'
 
 definePageMeta({ layout: 'auth' })
 useHead({ title: 'Create an account' })
 
 const form = reactive({
-  role: 'DRIVER' as SignupRole,
   firstName: '',
   lastName: '',
   email: '',
@@ -199,25 +193,6 @@ async function submit() {
         <span aria-hidden="true">✕</span>
         <span>{{ errorMessage }}</span>
       </p>
-
-      <div
-        class="signup-roles"
-        role="radiogroup"
-        aria-label="Account type"
-      >
-        <button
-          v-for="option in SIGNUP_ROLES"
-          :key="option"
-          type="button"
-          class="signup-role"
-          role="radio"
-          :aria-checked="form.role === option"
-          :aria-pressed="form.role === option"
-          @click="form.role = option"
-        >
-          <b>{{ SIGNUP_ROLE_LABELS[option] }}</b>
-        </button>
-      </div>
 
       <div class="grid grid-cols-2 gap-3">
         <label class="field">

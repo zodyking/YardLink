@@ -132,7 +132,6 @@ export async function sendEmailChangedEmail(db: DbExecutor, input: {
 export async function sendSignupWaitingEmails(db: DbExecutor, input: {
   companyId: string
   personName: string
-  roleLabel: string
 }): Promise<void> {
   const dispatchers = await db
     .select({ email: users.email, firstName: users.firstName })
@@ -154,7 +153,7 @@ export async function sendSignupWaitingEmails(db: DbExecutor, input: {
       preview: `${input.personName} is waiting for approval.`,
       heading: 'A new account is waiting',
       paragraphs: [
-        `Hi ${dispatcher.firstName}, ${input.personName} signed up as a ${input.roleLabel.toLowerCase()} and is waiting for a dispatcher to approve the account.`,
+        `Hi ${dispatcher.firstName}, ${input.personName} signed up as a driver and is waiting for a dispatcher to approve the account.`,
       ],
       button: link ? { label: 'Review Accounts', url: link } : undefined,
     })

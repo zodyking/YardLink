@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { membershipRoleForSignup, roleHomePath, roleLabel, SIGNUP_ROLES } from '../shared/utils/domain'
+import { roleHomePath, roleLabel } from '../shared/utils/domain'
 import { composeDispatchTaskText } from '../shared/utils/dispatch-compose'
 
-describe('signup roles', () => {
-  it('stores a dispatcher as ADMIN and a driver as DRIVER', () => {
-    expect(SIGNUP_ROLES).toEqual(['DRIVER', 'DISPATCHER'])
-    expect(membershipRoleForSignup('DISPATCHER')).toBe('ADMIN')
-    expect(membershipRoleForSignup('DRIVER')).toBe('DRIVER')
-  })
-
+describe('role routing', () => {
   it('sends dispatchers to the map board', () => {
     expect(roleHomePath('ADMIN')).toBe('/admin')
     expect(roleHomePath('DRIVER')).toBe('/')

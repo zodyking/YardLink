@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { isValidPhone, toE164 } from '#shared/utils/phone'
-import { membershipRoleForSignup, SIGNUP_ROLE_LABELS, SIGNUP_ROLES } from '#shared/utils/domain'
 import { companyMemberships, drivers, users } from '../../database/schema'
 import { sendSignupWaitingEmails, sendWelcomeEmail } from '../../services/emails'
 import { mailEnabled } from '../../services/mail'
@@ -19,7 +18,6 @@ const schema = z.object({
     .refine(isValidPhone, 'Enter a 10-digit mobile number.'),
   password: z.string().min(10, 'Use at least 10 characters.').max(200),
   inviteCode: z.string().trim().min(1, 'A company invite code is required.').max(60),
-  role: z.enum(SIGNUP_ROLES).default('DRIVER'),
 })
 
 /**
@@ -30,8 +28,8 @@ const schema = z.object({
  * confirms their address from it before they can sign in. Without email there
  * is nothing to confirm with, so the address is accepted as typed.
  *
- * Drivers get a DRIVER membership plus a drivers row. Dispatchers get an ADMIN
- * membership and no drivers row — they use the map board, not the trip home.
+ * Public sign-up is for drivers only: a DRIVER membership plus a drivers row.
+ * Dispatcher (ADMIN) accounts are made by the dispatcher who sets the company up.
  */
 export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
@@ -60,7 +58,6 @@ export default defineEventHandler(async (event) => {
 
   const confirmByEmail = await mailEnabled(db)
   const passwordHash = await hashPassword(body.password)
-  const membershipRole = membershipRoleForSignup(body.role)
 
   const result = await db.transaction(async (tx) => {
     const [user] = await tx
@@ -82,12 +79,12 @@ export default defineEventHandler(async (event) => {
 
     const [membership] = await tx
       .insert(companyMemberships)
-      .values({ companyId: company.id, userId: user.id, role: membershipRole, status: membershipStatus })
+      .values({ companyId: company.id, userId: user.id, role: 'DRIVER', status: membershipStatus })
       .returning()
 
     // The driver profile is created on approval, so someone still waiting
     // never shows up on the roster or in the dispatch desk.
-    if (membershipRole === 'DRIVER' && membershipStatus === 'ACTIVE') {
+    if (membershipStatus === 'ACTIVE') {
       await tx
         .insert(drivers)
         .values({ companyId: company.id, userId: user.id, status: 'AVAILABLE' })
@@ -98,18 +95,15 @@ export default defineEventHandler(async (event) => {
 
   // Let whoever is on the desk know someone is waiting, right in Messages.
   if (membershipStatus === 'PENDING') {
-    if (membershipRole === 'DRIVER') {
-      await postSystemNotice(db, {
-        companyId: company.id,
-        driverUserId: result.user.id,
-        kind: 'ACCOUNT',
-        body: `${result.user.firstName} ${result.user.lastName} signed up as a driver and is waiting for approval. Review under Drivers.`,
-      }).catch(error => console.warn('[signup] approval notice failed', error))
-    }
+    await postSystemNotice(db, {
+      companyId: company.id,
+      driverUserId: result.user.id,
+      kind: 'ACCOUNT',
+      body: `${result.user.firstName} ${result.user.lastName} signed up as a driver and is waiting for approval. Review under Drivers.`,
+    }).catch(error => console.warn('[signup] approval notice failed', error))
     await sendSignupWaitingEmails(db, {
       companyId: company.id,
       personName: `${result.user.firstName} ${result.user.lastName}`,
-      roleLabel: SIGNUP_ROLE_LABELS[body.role],
     }).catch(error => console.warn('[signup] approval email failed', error))
   }
 

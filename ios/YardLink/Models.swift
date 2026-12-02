@@ -77,8 +77,6 @@ struct SignupForm: Encodable {
     let mobileNumber: String
     let password: String
     let inviteCode: String
-    /// DRIVER or DISPATCHER.
-    let role: String
 }
 
 /// What the server says after a new account is made. There is no session

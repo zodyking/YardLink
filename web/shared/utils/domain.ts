@@ -6,19 +6,6 @@
 export const ROLES = ['DRIVER', 'ADMIN'] as const
 export type Role = (typeof ROLES)[number]
 
-/** Public signup picks. Dispatcher memberships are stored as ADMIN. */
-export const SIGNUP_ROLES = ['DRIVER', 'DISPATCHER'] as const
-export type SignupRole = (typeof SIGNUP_ROLES)[number]
-
-export const SIGNUP_ROLE_LABELS: Record<SignupRole, string> = {
-  DRIVER: 'Driver',
-  DISPATCHER: 'Dispatcher',
-}
-
-export function membershipRoleForSignup(role: SignupRole): Role {
-  return role === 'DISPATCHER' ? 'ADMIN' : 'DRIVER'
-}
-
 export function roleHomePath(role: Role | null | undefined): string {
   return role === 'ADMIN' ? '/admin' : '/'
 }

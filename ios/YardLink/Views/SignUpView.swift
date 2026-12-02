@@ -16,7 +16,6 @@ struct SignUpView: View {
     @State private var mobile = ""
     @State private var password = ""
     @State private var joinCode = ""
-    @State private var role = "DRIVER"
     @State private var working = false
     @State private var errorMessage: String?
     @FocusState private var focus: Field?
@@ -47,12 +46,6 @@ struct SignUpView: View {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
                     Card {
-                        Picker("I am a", selection: $role) {
-                            Text("Driver").tag("DRIVER")
-                            Text("Dispatcher").tag("DISPATCHER")
-                        }
-                        .pickerStyle(.segmented)
-
                         HStack(spacing: 12) {
                             field("First name", text: $firstName, field: .first, next: .last)
                                 .textContentType(.givenName)
@@ -81,9 +74,7 @@ struct SignUpView: View {
                             .autocorrectionDisabled()
                     }
 
-                    Text(role == "DRIVER"
-                         ? "Your dispatcher may need to approve the account before you can sign in."
-                         : "Dispatcher accounts may need approval from an existing dispatcher.")
+                    Text("Your dispatcher may need to approve the account before you can sign in.")
                         .font(.footnote)
                         .foregroundColor(Brand.muted)
                         .multilineTextAlignment(.center)
@@ -134,8 +125,7 @@ struct SignUpView: View {
             email: email.trimmed,
             mobileNumber: mobileDigits,
             password: password,
-            inviteCode: joinCode.trimmed,
-            role: role
+            inviteCode: joinCode.trimmed
         )
         Task {
             defer { working = false }
