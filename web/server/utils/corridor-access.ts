@@ -41,3 +41,6 @@ export const routeSchema = z.object({
   destination: placeSchema,
   via: z.array(placeSchema).max(CORRIDOR_MAX_VIA).default([]),
 })
+
+/** GOOGLE: Routes API, counts toward the free allowance. SENSORS: Traffic Engine (NYC DOT), free, NYC roads only. */
+export const corridorSourceSchema = z.enum(['GOOGLE', 'SENSORS']).default('GOOGLE')

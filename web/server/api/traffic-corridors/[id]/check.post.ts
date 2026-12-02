@@ -2,7 +2,8 @@ import { checkCorridor, corridorDetail, loadCorridor } from '../../../services/t
 import { requireCorridorAccess } from '../../../utils/corridor-access'
 
 /**
- * Dispatcher-only "Check now": one Google request outside the schedule.
+ * Dispatcher-only "Check now": one Google request outside the schedule (a
+ * sensor corridor just reads the engine's latest, which is free).
  * Admin-only so drivers refreshing on the road can't eat into the free
  * allowance; the schedule already keeps every card current.
  */

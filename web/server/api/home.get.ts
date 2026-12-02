@@ -9,7 +9,6 @@ import { effectiveContainerStatus } from '#shared/utils/service-life'
 import { companyTimezone, listOpenTasksForHome } from '../services/tasks'
 import { requireDriver } from '../utils/session'
 import { loadCompanySettings } from '../utils/settings'
-import { loadRoutingConfig } from '../utils/routing-settings'
 
 type Db = ReturnType<typeof useDb>
 
@@ -257,6 +256,6 @@ export default defineEventHandler(async (event) => {
     // TODO(Phase 2): replaced by the real Dexie outbox depth.
     pendingSync: { events: 0, photos: 0 },
     bridgeCrossingTimesEnabled: settings.bridgeCrossingTimesEnabled,
-    trafficCorridorsEnabled: settings.trafficCorridorsEnabled && Boolean((await loadRoutingConfig(db)).googleMapsApiKey),
+    trafficCorridorsEnabled: settings.trafficCorridorsEnabled,
   }
 })

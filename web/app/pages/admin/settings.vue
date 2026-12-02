@@ -27,6 +27,7 @@ interface SettingsPayload {
     hasGoogleKey: boolean
     googleKeyHint: string
     valhallaUrl: string
+    engineUrl: string
     truckProfile: TruckProfile
     schedule: CorridorSchedule
     enabledCorridors: number
@@ -125,6 +126,7 @@ async function turnEmailOff() {
 const routingForm = ref({
   googleMapsApiKey: '',
   valhallaUrl: 'http://valhalla:8002',
+  engineUrl: 'http://traffic-engine:8080',
   truckProfile: { ...DEFAULT_TRUCK_PROFILE } as TruckProfile,
   schedule: { ...DEFAULT_CORRIDOR_SCHEDULE, activeDays: [...DEFAULT_CORRIDOR_SCHEDULE.activeDays] } as CorridorSchedule,
 })
@@ -174,6 +176,7 @@ async function runRouting(action: 'save' | 'clearKey') {
       : {
           ...(f.googleMapsApiKey ? { googleMapsApiKey: f.googleMapsApiKey } : {}),
           valhallaUrl: f.valhallaUrl,
+          engineUrl: f.engineUrl,
           truckProfile: f.truckProfile,
           schedule: { ...f.schedule, intervalMinutes: Number(f.schedule.intervalMinutes) },
         }
@@ -272,6 +275,7 @@ function fill() {
   routingForm.value = {
     googleMapsApiKey: '',
     valhallaUrl: data.value.routing.valhallaUrl,
+    engineUrl: data.value.routing.engineUrl,
     truckProfile: { ...data.value.routing.truckProfile },
     schedule: { ...data.value.routing.schedule, activeDays: [...data.value.routing.schedule.activeDays] },
   }
@@ -687,7 +691,7 @@ const countCards = computed(() => {
         <label class="yl-switch-row">
           <span>
             <b>Corridor watches</b>
-            <small>Adds Corridor Watches under Tools: anyone can map a route (a truck route from Valhalla) and watch its live traffic, with a chart and a colored map. Needs a Google Maps key under Routing and traffic below.</small>
+            <small>Adds Corridor Watches under Tools: anyone can map a route (a truck route from Valhalla) and watch its live traffic, with a chart and a colored map. Traffic comes from free NYC DOT sensors where a route has them, or from Google with a key under Routing and traffic below.</small>
           </span>
           <input
             v-model="form.trafficCorridorsEnabled"
@@ -713,7 +717,7 @@ const countCards = computed(() => {
             :label="data.routing.hasGoogleKey ? `Google key …${data.routing.googleKeyHint}` : 'No Google key'"
           />
           <span>
-            Valhalla builds every truck route on this server at no cost. Google is only asked for live traffic on corridor watches, on the schedule below.
+            Valhalla builds every truck route on this server at no cost. Each corridor picks its traffic source: free NYC DOT sensors (where they exist) or Google, which is checked on the schedule below.
           </span>
         </div>
 
@@ -745,6 +749,20 @@ const countCards = computed(() => {
               maxlength="300"
             >
             <small class="field-hint">Leave as http://valhalla:8002 for the Valhalla that runs with Yard Link. Its status is under System below.</small>
+          </label>
+
+          <label class="field settings-wide">
+            <span>Traffic Engine address</span>
+            <input
+              v-model.trim="routingForm.engineUrl"
+              class="input mono"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="http://traffic-engine:8080"
+              maxlength="300"
+            >
+            <small class="field-hint">The free NYC DOT sensor source that runs with Yard Link. Leave as http://traffic-engine:8080. Its token is shared automatically; 511NY incidents need YLTE_511NY_KEY in the deployment's environment.</small>
           </label>
         </div>
 
@@ -1005,7 +1023,7 @@ const countCards = computed(() => {
             :label="routingMath.within ? 'Inside the free allowance' : 'Over the free allowance'"
           />
           <span>
-            {{ corridorCount }} {{ corridorCount === 1 ? 'corridor is' : 'corridors are' }} being watched{{ corridorCount === 0 ? ' (the math below assumes one)' : '' }}.
+            {{ corridorCount }} Google {{ corridorCount === 1 ? 'corridor is' : 'corridors are' }} being watched{{ corridorCount === 0 ? ' (the math below assumes one)' : '' }}. NYC DOT sensor corridors are free and don't count.
             Each is checked every <b>{{ routingMath.interval }} minutes</b> in the hours above,
             about <b>{{ routingMath.monthly.toLocaleString() }}</b> Google requests in a 31-day month of {{ routingMath.free.toLocaleString() }} free.
             <template v-if="routingForm.schedule.mode === 'CUSTOM'">Automatic would be every {{ routingMath.auto }} minutes.</template>

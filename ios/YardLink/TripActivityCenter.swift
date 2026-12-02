@@ -46,7 +46,7 @@ enum TripActivityCenter {
         private var startMeters: Double?
         private var speed: Double?
         private var seconds: TimeInterval?
-        /// The last answer from Apple Maps, and where the phone was when it came.
+        /// The last answer from the Yard Link server, and where the phone was when it came.
         private var route: (answer: TripEstimate.Route, straight: Double, at: Date, latitude: Double, longitude: Double)?
         private var asking = false
         private var sent: (meters: Double, at: Date)?
@@ -76,7 +76,7 @@ enum TripActivityCenter {
             let arrivalRadius = max(80, site.radiusMeters)
             // Once the phone is near the circle a road-route answer from a
             // minute ago is more likely to be wrong than the straight line is:
-            // yard roads are not in Apple Maps, and the drive is nearly over
+            // yard roads are not in the routing map, and the drive is nearly over
             // anyway. Switch to the phone's own position and stop asking.
             let arriving = straight <= arrivalRadius * 1.5
 
@@ -85,7 +85,7 @@ enum TripActivityCenter {
                 meters = straight
                 seconds = TripEstimate.seconds(forMeters: straight, speed: speed)
             } else {
-                // Ask Apple Maps once a minute, or after a good stretch of
+                // Ask the server once a minute, or after a good stretch of
                 // driving; in between, scale its last answer by how much
                 // closer the phone is.
                 if !asking, needsRoute(latitude: latitude, longitude: longitude) {

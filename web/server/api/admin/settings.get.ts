@@ -14,6 +14,7 @@ import { useObjectStorage } from '../../services/storage'
 import { requireAdmin } from '../../utils/session'
 import { loadRoutingConfig, summarizeRouting } from '../../utils/routing-settings'
 import { useValhalla } from '../../services/valhalla'
+import { useTrafficEngine } from '../../services/traffic-engine'
 
 /** Company settings plus the deployment status of each self-hosted subsystem. */
 export default defineEventHandler(async (event) => {
@@ -40,12 +41,13 @@ export default defineEventHandler(async (event) => {
     .limit(1)
 
   const routingConfig = await loadRoutingConfig(db, { fresh: true })
-  const [ocr, docscan, storage, geocoder, valhalla] = await Promise.all([
+  const [ocr, docscan, storage, geocoder, valhalla, trafficEngine] = await Promise.all([
     useOcrService().healthCheck(),
     useDocScanWorker().health(),
     useObjectStorage().healthCheck(),
     useGeocoder().healthCheck(),
     useValhalla(routingConfig.valhallaUrl).healthCheck(),
+    useTrafficEngine(routingConfig.engineUrl).healthCheck(),
   ])
 
   const smtp = await loadSmtpConfig(db)
@@ -97,6 +99,7 @@ export default defineEventHandler(async (event) => {
       },
       { key: 'geocoder', name: 'OpenStreetMap / Photon', healthy: geocoder.healthy, detail: geocoder.message, phase: 'Phase 1' },
       { key: 'valhalla', name: 'Valhalla truck routing', healthy: valhalla.healthy, detail: valhalla.message, phase: 'Built in' },
+      { key: 'traffic-engine', name: 'Traffic Engine (NYC DOT sensors, 511NY)', healthy: trafficEngine.healthy, detail: trafficEngine.message, phase: 'Built in' },
       {
         key: 'google-routes',
         name: 'Google Maps live traffic',

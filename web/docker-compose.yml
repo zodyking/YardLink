@@ -19,6 +19,7 @@
 #   yardlink-secrets  generated passwords
 #   yardlink-db       the built-in database (unused with an external one)
 #   yardlink-valhalla truck-routing map tiles (rebuildable; no need to back up)
+#   yardlink-traffic  traffic engine history (NYC DOT sensor readings)
 #
 # Valhalla (truck routing for Corridor Watches) downloads OpenStreetMap data
 # for New York, New Jersey, Connecticut and Pennsylvania on its first start
@@ -50,6 +51,7 @@ services:
         }
         make db-password
         make session-secret
+        make traffic-engine-token
 
   db:
     image: postgres:17-alpine
@@ -107,8 +109,38 @@ services:
     volumes:
       - yardlink-valhalla:/custom_files
 
+  # Yard Link Traffic Engine: free NYC DOT speed sensors and optional 511NY
+  # incidents for corridors that choose them. Private: only the app talks to
+  # it, with a token both read from the secrets volume. For incidents, set
+  # YLTE_511NY_KEY in Dokploy's Environment tab.
+  traffic-engine:
+    build:
+      context: ../traffic-engine
+      target: engine
+    image: yardlink-traffic-engine:latest
+    restart: unless-stopped
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    environment:
+      YLTE_TOKEN_FILE: /run/yardlink/traffic-engine-token
+      YLTE_511NY_KEY: ${YLTE_511NY_KEY:-}
+      YLTE_SOCRATA_APP_TOKEN: ${YLTE_SOCRATA_APP_TOKEN:-}
+    volumes:
+      - yardlink-traffic:/data
+      - yardlink-secrets:/run/yardlink:ro
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 512m
+
 volumes:
   yardlink-db:
   yardlink-data:
   yardlink-secrets:
   yardlink-valhalla:
+  yardlink-traffic:

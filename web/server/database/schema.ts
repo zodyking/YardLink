@@ -1004,6 +1004,14 @@ export const trafficCorridors = pgTable('traffic_corridors', {
   /** The truck profile the route was built with; a different one rebuilds it on the next check. */
   routeProfileKey: text('route_profile_key').notNull().default(''),
   enabled: boolean('enabled').notNull().default(true),
+  /** Where live traffic comes from: GOOGLE (Routes API, counts toward the free allowance) or SENSORS (Traffic Engine, NYC DOT, free). */
+  source: text('source').notNull().default('GOOGLE'),
+  /** The matching corridor in the Traffic Engine, for SENSORS corridors. */
+  engineCorridorId: integer('engine_corridor_id'),
+  /** NYC DOT links along the route, with the stretch each covers. */
+  sensorMatches: jsonb('sensor_matches').$type<unknown[]>().notNull().default([]),
+  /** Share of the route the matched links cover, 0–1. */
+  sensorCoverage: real('sensor_coverage'),
   createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   lastPolledAt: utc('last_polled_at'),
   lastError: text('last_error'),
@@ -1028,6 +1036,13 @@ export const trafficCorridorSnapshots = pgTable('traffic_corridor_snapshots', {
   level: integer('level').notNull().default(1),
   /** Each stretch between waypoints: line indices, level and times. */
   segments: jsonb('segments').$type<unknown[]>().notNull().default([]),
+  source: text('source').notNull().default('GOOGLE'),
+  /** SENSORS only: share of the route a live sensor timed this check. */
+  coverage: real('coverage'),
+  /** SENSORS only: 511NY incidents near the route, as the engine matched them. */
+  incidents: jsonb('incidents').$type<unknown[]>().notNull().default([]),
+  /** ok · not_configured · error · stale — an empty list only means "clear" when ok. */
+  incidentStatus: text('incident_status'),
   recordedAt: utc('recorded_at').notNull().defaultNow(),
 }, t => [
   index('traffic_corridor_snapshots_corridor_idx').on(t.corridorId, t.recordedAt),

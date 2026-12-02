@@ -126,6 +126,36 @@ struct CorridorMapPin: Equatable {
     let kind: Kind
 }
 
+/// Street tiles from the Yard Link server (/api/map-tiles), which fetches
+/// and caches them; MapKit's own map is replaced, so the phone loads no
+/// tiles from anyone else. Same signed-in session as every other request.
+final class ServerTileOverlay: MKTileOverlay {
+    private let api: APIClient?
+
+    init(api: APIClient?) {
+        self.api = api
+        super.init(urlTemplate: nil)
+        canReplaceMapContent = true
+        minimumZ = 3
+        maximumZ = 19
+        tileSize = CGSize(width: 256, height: 256)
+    }
+
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
+        guard let api else {
+            result(nil, nil)
+            return
+        }
+        Task {
+            do {
+                result(try await api.data("/api/map-tiles/\(path.z)/\(path.x)/\(path.y)"), nil)
+            } catch {
+                result(nil, error)
+            }
+        }
+    }
+}
+
 private final class ColoredPolyline: MKPolyline {
     var strokeColor: UIColor = .systemBlue
     var lineWidth: CGFloat = 5
@@ -151,6 +181,20 @@ struct CorridorMap: UIViewRepresentable {
         map.pointOfInterestFilter = .excludingAll
         map.showsCompass = false
         map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        // Base map from the Yard Link server, not Apple.
+        map.addOverlay(ServerTileOverlay(api: SharedStore.serverURL.map { APIClient(baseURL: $0) }), level: .aboveLabels)
+        let credit = UILabel()
+        credit.text = "Tiles © Esri"
+        credit.font = .systemFont(ofSize: 9)
+        credit.textColor = UIColor(white: 0.25, alpha: 1)
+        credit.backgroundColor = UIColor(white: 1, alpha: 0.7)
+        credit.translatesAutoresizingMaskIntoConstraints = false
+        map.addSubview(credit)
+        NSLayoutConstraint.activate([
+            credit.trailingAnchor.constraint(equalTo: map.trailingAnchor, constant: -4),
+            credit.bottomAnchor.constraint(equalTo: map.bottomAnchor, constant: -4),
+        ])
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
         press.minimumPressDuration = 0.45
         map.addGestureRecognizer(press)
@@ -168,7 +212,7 @@ struct CorridorMap: UIViewRepresentable {
         context.coordinator.lines = lines
         context.coordinator.pins = pins
 
-        map.removeOverlays(map.overlays)
+        map.removeOverlays(map.overlays.filter { $0 is ColoredPolyline })
         map.removeAnnotations(map.annotations)
 
         var rect = MKMapRect.null
@@ -182,14 +226,18 @@ struct CorridorMap: UIViewRepresentable {
             let casing = ColoredPolyline(coordinates: coords, count: coords.count)
             casing.strokeColor = .white
             casing.lineWidth = 9
-            map.addOverlay(casing, level: .aboveRoads)
+            map.addOverlay(casing, level: .aboveLabels)
             rect = rect.union(casing.boundingMapRect)
 
             if line.segments.isEmpty {
                 let plain = ColoredPolyline(coordinates: coords, count: coords.count)
                 plain.strokeColor = line.plainLevel.map(TrafficStyle.uiColor) ?? UIColor(Brand.linkBlue)
-                map.addOverlay(plain, level: .aboveRoads)
+                map.addOverlay(plain, level: .aboveLabels)
             } else {
+                // Stretches without a reading (no sensor there) stay a quiet gray.
+                let base = ColoredPolyline(coordinates: coords, count: coords.count)
+                base.strokeColor = UIColor(Brand.muted).withAlphaComponent(0.45)
+                map.addOverlay(base, level: .aboveLabels)
                 for segment in line.segments {
                     let start = max(0, min(segment.startIndex, coords.count - 1))
                     let end = max(start, min(segment.endIndex, coords.count - 1))
@@ -197,7 +245,7 @@ struct CorridorMap: UIViewRepresentable {
                     guard slice.count > 1 else { continue }
                     let stretch = ColoredPolyline(coordinates: slice, count: slice.count)
                     stretch.strokeColor = TrafficStyle.uiColor(segment.level)
-                    map.addOverlay(stretch, level: .aboveRoads)
+                    map.addOverlay(stretch, level: .aboveLabels)
                 }
             }
         }
@@ -230,6 +278,7 @@ struct CorridorMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let tiles = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: tiles) }
             guard let line = overlay as? ColoredPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
             renderer.strokeColor = line.strokeColor
@@ -364,7 +413,7 @@ struct TrafficCorridorsListView: View {
             }
         }
         .sheet(isPresented: $creating) {
-            NewCorridorView { _ in
+            NewCorridorView(googleReady: list?.googleReady ?? false) { _ in
                 creating = false
                 Task { await load(silent: true) }
             }
@@ -380,8 +429,8 @@ struct TrafficCorridorsListView: View {
             if let lastUpdated = list.lastUpdated {
                 UpdatedLabel(date: lastUpdated, intervalMinutes: list.intervalMinutes)
             }
-            if !list.googleReady {
-                Text("Traffic checks are paused until a dispatcher adds a Google Maps key in Settings.")
+            if !list.googleReady, list.corridors.contains(where: { $0.source == .google }) {
+                Text("Google traffic checks are paused until a dispatcher adds a Google Maps key in Settings.")
                     .font(.caption).foregroundColor(Brand.warn)
             } else if !list.checkingNow {
                 Text("Outside checking hours (\(TrafficStyle.hourLabel(list.activeStartHour % 24))–\(TrafficStyle.hourLabel(list.activeEndHour % 24))). Showing the last reading.")
@@ -410,7 +459,7 @@ struct TrafficCorridorsListView: View {
                     Text(corridor.name).font(.body.weight(.bold)).foregroundColor(Brand.navy)
                     Text("\(corridor.origin.label) → \(corridor.destination.label)")
                         .font(.caption).foregroundColor(Brand.muted).lineLimit(1)
-                    Text(TrafficStyle.miles(corridor.lengthMeters) + " · truck route")
+                    Text(TrafficStyle.miles(corridor.lengthMeters) + " · " + sourceLine(corridor))
                         .font(.caption2).foregroundColor(Brand.muted)
                 }
                 Spacer(minLength: 0)
@@ -445,10 +494,27 @@ struct TrafficCorridorsListView: View {
                 Text("Waiting for the first check").font(.subheadline).foregroundColor(Brand.muted)
             }
 
+            if corridor.incidentStatus == "ok", !corridor.incidents.isEmpty {
+                Label(
+                    corridor.incidents.count == 1 ? "1 incident near the route" : "\(corridor.incidents.count) incidents near the route",
+                    systemImage: "exclamationmark.octagon.fill"
+                )
+                .font(.caption.weight(.semibold)).foregroundColor(Brand.danger)
+            }
+
             if let error = corridor.lastError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundColor(Brand.warn)
             }
+        }
+    }
+
+    private func sourceLine(_ corridor: TrafficCorridor) -> String {
+        switch corridor.source {
+        case .google: return "Google traffic"
+        case .sensors:
+            let share = Int(((corridor.sensorCoverage ?? 0) * 100).rounded())
+            return "NYC DOT sensors (\(share)% of route)"
         }
     }
 
@@ -539,6 +605,7 @@ struct TrafficCorridorDetailView: View {
                     }
 
                     numbers(corridor)
+                    incidentsCard(corridor)
                     chartCard(detail)
                     hourCard(detail.byHour)
                     stretchesCard(corridor)
@@ -595,14 +662,57 @@ struct TrafficCorridorDetailView: View {
                 }
                 Rectangle().fill(Brand.line).frame(height: 1)
                 HStack(spacing: 0) {
-                    fact("Car, now", TrafficStyle.duration(latest.travelTimeSeconds))
+                    if corridor.source == .sensors {
+                        fact("Timed by sensors", corridor.liveCoverage.map { "\(Int(($0 * 100).rounded()))% of route" } ?? "—")
+                    } else {
+                        fact("Car, now", TrafficStyle.duration(latest.travelTimeSeconds))
+                    }
                     fact("Truck, no traffic", TrafficStyle.duration(corridor.truckFreeFlowSeconds))
                     fact("Usual now", latest.usualSeconds.map(TrafficStyle.duration) ?? "—")
                 }
-                Text("\(TrafficStyle.miles(corridor.lengthMeters)) truck route from Valhalla. Live traffic from Google Maps.")
+                Text(corridor.source == .sensors
+                    ? "\(TrafficStyle.miles(corridor.lengthMeters)) truck route from Valhalla. Live speeds from NYC DOT sensors; stretches without a sensor are timed at the truck's no-traffic pace and drawn gray."
+                    : "\(TrafficStyle.miles(corridor.lengthMeters)) truck route from Valhalla. Live traffic from Google Maps.")
                     .font(.caption2).foregroundColor(Brand.muted)
             } else {
                 EmptyNote(title: "No reading yet", detail: "The first traffic check shows here as soon as the server runs it.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func incidentsCard(_ corridor: TrafficCorridor) -> some View {
+        if corridor.source == .sensors {
+            Card {
+                Text("Incidents near the route (511NY)").font(.footnote.weight(.semibold)).foregroundColor(Brand.muted)
+                switch corridor.incidentStatus ?? "" {
+                case "ok":
+                    if corridor.incidents.isEmpty {
+                        Label("None reported right now", systemImage: "checkmark.circle").font(.subheadline).foregroundColor(Brand.ok)
+                    } else {
+                        ForEach(Array(corridor.incidents.enumerated()), id: \.offset) { _, incident in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.octagon.fill").foregroundColor(Brand.danger)
+                                    Text(incident.type).font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
+                                    if incident.match != "road_and_direction_match" {
+                                        Text("may not be your direction").font(.caption2).foregroundColor(Brand.muted)
+                                    }
+                                }
+                                if !incident.description.isEmpty {
+                                    Text(incident.description).font(.caption).foregroundColor(Brand.ink).lineLimit(3)
+                                }
+                                Text([incident.road, incident.direction].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption2).foregroundColor(Brand.muted)
+                            }
+                        }
+                    }
+                case "not_configured":
+                    Text("Not set up on your server (needs a free 511NY key).").font(.caption).foregroundColor(Brand.muted)
+                default:
+                    Text("Incident reports aren't available right now, so no news here isn't a sign the road is clear.")
+                        .font(.caption).foregroundColor(Brand.warn)
+                }
             }
         }
     }
@@ -639,10 +749,12 @@ struct TrafficCorridorDetailView: View {
                             .foregroundStyle(Brand.linkBlue)
                             .lineStyle(StrokeStyle(lineWidth: 2))
                             .interpolationMethod(.monotone)
-                        LineMark(x: .value("Time", point.recordedAt), y: .value("Minutes", Double(point.travelTimeSeconds) / 60), series: .value("Series", "Car"))
-                            .foregroundStyle(Brand.sky)
-                            .lineStyle(StrokeStyle(lineWidth: 1.5))
-                            .interpolationMethod(.monotone)
+                        if detail.corridor.source == .google {
+                            LineMark(x: .value("Time", point.recordedAt), y: .value("Minutes", Double(point.travelTimeSeconds) / 60), series: .value("Series", "Car"))
+                                .foregroundStyle(Brand.sky)
+                                .lineStyle(StrokeStyle(lineWidth: 1.5))
+                                .interpolationMethod(.monotone)
+                        }
                         LineMark(x: .value("Time", point.recordedAt), y: .value("Minutes", Double(point.staticSeconds) / 60), series: .value("Series", "No traffic"))
                             .foregroundStyle(Brand.muted.opacity(0.6))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -654,7 +766,7 @@ struct TrafficCorridorDetailView: View {
 
                 HStack(spacing: 12) {
                     legendDot(Brand.linkBlue, "Truck")
-                    legendDot(Brand.sky, "Car (Google)")
+                    if detail.corridor.source == .google { legendDot(Brand.sky, "Car (Google)") }
                     legendDot(Brand.muted, "No traffic")
                 }
 
@@ -665,7 +777,8 @@ struct TrafficCorridorDetailView: View {
                         fact("Average", TrafficStyle.duration(stats.averageSeconds))
                         fact("Slowest", TrafficStyle.duration(stats.maxSeconds))
                     }
-                    Text("Car times from \(stats.checks) checks.").font(.caption2).foregroundColor(Brand.muted)
+                    Text(detail.corridor.source == .google ? "Car times from \(stats.checks) checks." : "From \(stats.checks) sensor readings.")
+                        .font(.caption2).foregroundColor(Brand.muted)
                 }
             } else {
                 EmptyNote(title: "Not enough history yet", detail: "The chart fills in as checks come in.")
@@ -688,7 +801,7 @@ struct TrafficCorridorDetailView: View {
                     AxisMarks(values: .automatic(desiredCount: 8))
                 }
                 .frame(height: 160)
-                Label("Quickest around \(TrafficStyle.hourLabel(best.hour)): about \(TrafficStyle.duration(best.averageSeconds)) by car", systemImage: "sparkles")
+                Label("Quickest around \(TrafficStyle.hourLabel(best.hour)): about \(TrafficStyle.duration(best.averageSeconds))", systemImage: "sparkles")
                     .font(.caption.weight(.semibold)).foregroundColor(Brand.ok)
             } else {
                 Text("Shows once there are checks across a few different hours.")
@@ -752,7 +865,10 @@ struct TrafficCorridorDetailView: View {
                 Button {
                     Task { await checkNow() }
                 } label: {
-                    Label(busy ? "Checking…" : "Check now (uses 1 Google request)", systemImage: "arrow.clockwise")
+                    Label(
+                        busy ? "Checking…" : corridor.source == .google ? "Check now (uses 1 Google request)" : "Refresh from sensors",
+                        systemImage: "arrow.clockwise"
+                    )
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(busy)
@@ -857,46 +973,39 @@ struct TrafficCorridorDetailView: View {
 
 // MARK: - New corridor
 
-/// Address and place search on the phone (Apple's, free), used to pick a
-/// corridor's ends and stops.
+/// Address search through the Yard Link server's geocoder, used to pick a
+/// corridor's ends and stops. The phone asks nobody but its server.
 @MainActor
-final class PlaceSearcher: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+final class PlaceSearcher: ObservableObject {
     @Published var query = "" {
-        didSet { completer.queryFragment = query }
+        didSet { schedule() }
     }
-    @Published private(set) var results: [MKLocalSearchCompletion] = []
+    @Published private(set) var results: [GeocodeHit] = []
+    var api: APIClient?
 
-    private let completer = MKLocalSearchCompleter()
-
-    override init() {
-        super.init()
-        completer.delegate = self
-        completer.resultTypes = [.address, .pointOfInterest]
-        completer.region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 40.7, longitude: -74.1),
-            span: MKCoordinateSpan(latitudeDelta: 3, longitudeDelta: 3)
-        )
-    }
-
-    nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
-        let found = Array(completer.results.prefix(6))
-        Task { @MainActor in self.results = self.query.isEmpty ? [] : found }
-    }
-
-    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
-        Task { @MainActor in self.results = [] }
-    }
+    private var pending: Task<Void, Never>?
 
     func clear() {
+        pending?.cancel()
         query = ""
         results = []
     }
 
-    func resolve(_ completion: MKLocalSearchCompletion) async -> CorridorPlace? {
-        let search = MKLocalSearch(request: MKLocalSearch.Request(completion: completion))
-        guard let item = try? await search.start().mapItems.first else { return nil }
-        let label = completion.title.isEmpty ? (item.name ?? "Pinned point") : completion.title
-        return CorridorPlace(label: label, latitude: item.placemark.coordinate.latitude, longitude: item.placemark.coordinate.longitude)
+    /// Waits for a pause in typing, then asks the server once.
+    private func schedule() {
+        pending?.cancel()
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 3, let api else {
+            results = []
+            return
+        }
+        pending = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return }
+            let reply: GeocodeSearchReply? = try? await api.get("/api/geocode/search", query: ["q": text, "limit": "6"])
+            if Task.isCancelled { return }
+            self?.results = reply?.results ?? []
+        }
     }
 }
 
@@ -907,6 +1016,8 @@ struct NewCorridorView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
+    /// Whether a Google key is saved, so Google can be offered as a source.
+    var googleReady: Bool = true
     var onSaved: (TrafficCorridorDetail) -> Void
 
     private enum Slot: Hashable { case origin, destination, via }
@@ -918,13 +1029,20 @@ struct NewCorridorView: View {
     @State private var editing: Slot? = .origin
     @StateObject private var searcher = PlaceSearcher()
     @State private var preview: CorridorRoutePreview.Route?
+    @State private var sensorCoverage: Double?
+    @State private var source: CorridorSource = .google
     @State private var previewing = false
     @State private var watchReturn = false
     @State private var saving = false
     @State private var errorMessage: String?
+    /// Set when the corridor saved but its return trip didn't; Save becomes Done.
+    @State private var savedOnly: TrafficCorridorDetail?
+
+    private var sensorsOffered: Bool { (sensorCoverage ?? 0) > 0 }
 
     private var canSave: Bool {
-        origin != nil && destination != nil && preview != nil && !saving
+        guard origin != nil, destination != nil, preview != nil, !saving else { return false }
+        return source == .sensors ? sensorsOffered : googleReady
     }
 
     var body: some View {
@@ -947,6 +1065,7 @@ struct NewCorridorView: View {
                     }
 
                     routeSummary
+                    if preview != nil { sourcePicker }
 
                     VStack(alignment: .leading, spacing: 8) {
                         FieldLabel(text: "Name")
@@ -991,23 +1110,33 @@ struct NewCorridorView: View {
                     Toggle(isOn: $watchReturn) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Also watch the return trip").font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
-                            Text("Adds a second corridor the other way. Each corridor uses its share of the free Google checks.")
+                            Text(source == .google ? "Adds a second corridor the other way. Each Google corridor uses its share of the free checks." : "Adds a second corridor the other way, if sensors cover it too.")
                                 .font(.caption).foregroundColor(Brand.muted)
                         }
                     }
                     .tint(Brand.linkBlue)
 
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        Text(saving ? "Saving…" : "Start watching")
+                    if let savedOnly {
+                        Button {
+                            onSaved(savedOnly)
+                        } label: {
+                            Text("Done")
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    } else {
+                        Button {
+                            Task { await save() }
+                        } label: {
+                            Text(saving ? "Saving…" : "Start watching")
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(!canSave)
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!canSave)
                 }
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onAppear { searcher.api = model.api }
             .screenBackground()
             .navigationTitle("New corridor")
             .navigationBarTitleDisplayMode(.inline)
@@ -1048,6 +1177,46 @@ struct NewCorridorView: View {
         }
     }
 
+    private var sourcePicker: some View {
+        Card {
+            Text("Live traffic from").font(.footnote.weight(.semibold)).foregroundColor(Brand.muted)
+            sourceOption(
+                .sensors,
+                title: "NYC DOT sensors (free)",
+                detail: sensorsOffered
+                    ? "Sensors cover \(Int(((sensorCoverage ?? 0) * 100).rounded()))% of this route; the rest is timed at the truck's no-traffic pace. Updated about every 5 minutes. Includes 511NY incidents if your server has a key."
+                    : (sensorCoverage == nil ? "The sensor service isn't available on your server right now." : "No NYC DOT sensors lie along this route."),
+                enabled: sensorsOffered
+            )
+            sourceOption(
+                .google,
+                title: "Google Maps",
+                detail: googleReady
+                    ? "Live traffic for the whole route, checked on your company's schedule within Google's free allowance."
+                    : "Needs a Google Maps key in Settings on the web.",
+                enabled: googleReady
+            )
+        }
+    }
+
+    private func sourceOption(_ option: CorridorSource, title: String, detail: String, enabled: Bool) -> some View {
+        Button {
+            source = option
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: source == option ? "largecircle.fill.circle" : "circle")
+                    .foregroundColor(enabled ? Brand.linkBlue : Brand.line)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundColor(enabled ? Brand.navy : Brand.muted)
+                    Text(detail).font(.caption).foregroundColor(Brand.muted)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
     private func placeRow(title: String, place: CorridorPlace?, slot: Slot, tint: Color) -> some View {
         Button {
             editing = slot
@@ -1080,15 +1249,14 @@ struct NewCorridorView: View {
             SearchField(prompt: "Search for \(slotName(slot))", text: $searcher.query)
             ForEach(searcher.results, id: \.self) { result in
                 Button {
+                    let label = result.addressLine1 ?? result.displayName
                     Task {
-                        if let place = await searcher.resolve(result) { await set(place, in: slot) }
+                        await set(CorridorPlace(label: label, latitude: result.latitude, longitude: result.longitude), in: slot)
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(result.title).font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
-                        if !result.subtitle.isEmpty {
-                            Text(result.subtitle).font(.caption).foregroundColor(Brand.muted)
-                        }
+                        Text(result.addressLine1 ?? result.displayName).font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
+                        Text(result.displayName).font(.caption).foregroundColor(Brand.muted).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
@@ -1117,10 +1285,15 @@ struct NewCorridorView: View {
         let label = String(format: "Pin %.4f, %.4f", coordinate.latitude, coordinate.longitude)
         Task {
             var place = CorridorPlace(label: label, latitude: coordinate.latitude, longitude: coordinate.longitude)
-            // Name the pin by its street, if Apple knows it.
-            if let mark = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)).first {
-                let named = [mark.name, mark.locality].compactMap { $0 }.joined(separator: ", ")
-                if !named.isEmpty { place = CorridorPlace(label: named, latitude: coordinate.latitude, longitude: coordinate.longitude) }
+            // Name the pin by its street, from the server's geocoder.
+            if let api = model.api,
+               let reply: GeocodeReverseReply = try? await api.get(
+                   "/api/geocode/reverse",
+                   query: ["lat": String(coordinate.latitude), "lon": String(coordinate.longitude)]
+               ),
+               let hit = reply.result {
+                let named = [hit.addressLine1, hit.city].compactMap { $0 }.joined(separator: ", ")
+                place = CorridorPlace(label: named.isEmpty ? hit.displayName : named, latitude: coordinate.latitude, longitude: coordinate.longitude)
             }
             await set(place, in: slot)
         }
@@ -1147,6 +1320,7 @@ struct NewCorridorView: View {
     private func refreshPreview() async {
         guard let api = model.api, let origin, let destination else {
             preview = nil
+            sensorCoverage = nil
             return
         }
         previewing = true
@@ -1157,9 +1331,17 @@ struct NewCorridorView: View {
                 body: CorridorRouteRequest(origin: origin, destination: destination, via: via)
             )
             preview = result.route
+            sensorCoverage = result.sensorCoverage
+            // Free sensors first when they cover a good share; otherwise Google if it's set up.
+            if (result.sensorCoverage ?? 0) >= 0.5 || (!googleReady && (result.sensorCoverage ?? 0) > 0) {
+                source = .sensors
+            } else if googleReady {
+                source = .google
+            }
             errorMessage = nil
         } catch {
             preview = nil
+            sensorCoverage = nil
             errorMessage = model.handle(error)
         }
     }
@@ -1173,20 +1355,27 @@ struct NewCorridorView: View {
         do {
             let created: TrafficCorridorDetail = try await api.post(
                 "/api/traffic-corridors",
-                body: CorridorCreateRequest(name: title, origin: origin, destination: destination, via: via),
+                body: CorridorCreateRequest(name: title, origin: origin, destination: destination, via: via, source: source),
                 patient: true
             )
             if watchReturn {
-                let _: TrafficCorridorDetail = try await api.post(
-                    "/api/traffic-corridors",
-                    body: CorridorCreateRequest(
-                        name: "\(shortLabel(destination)) → \(shortLabel(origin))",
-                        origin: destination,
-                        destination: origin,
-                        via: via.reversed()
-                    ),
-                    patient: true
-                )
+                do {
+                    let _: TrafficCorridorDetail = try await api.post(
+                        "/api/traffic-corridors",
+                        body: CorridorCreateRequest(
+                            name: "\(shortLabel(destination)) → \(shortLabel(origin))",
+                            origin: destination,
+                            destination: origin,
+                            via: via.reversed(),
+                            source: source
+                        ),
+                        patient: true
+                    )
+                } catch {
+                    savedOnly = created
+                    errorMessage = "\(created.corridor.name) is saved. The return trip wasn't added: \(model.handle(error))"
+                    return
+                }
             }
             onSaved(created)
         } catch {

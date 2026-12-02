@@ -5,6 +5,14 @@ import { countEnabledCorridors, loadRoutingConfig, type RoutingConfig } from '..
 import { loadCompanySettings } from '../utils/settings'
 import { useValhalla } from './valhalla'
 import { googleTrafficAlong } from './google-routes'
+import { useTrafficEngine, TrafficEngineError, type EngineCorridorBody, type EngineIncident, type EngineLive } from './traffic-engine'
+import {
+  engineRoutePoints,
+  matchSensorsToRoute,
+  sensorCorridorReading,
+  sensorCoverage,
+  type SensorMatch,
+} from '#shared/utils/corridor-sensors'
 import {
   CORRIDOR_RETENTION_MS,
   CORRIDOR_TREND_WINDOW_MS,
@@ -18,6 +26,7 @@ import {
   usualSecondsAt,
   type CorridorPlace,
   type CorridorSegment,
+  type LatLon,
   type TrafficLevel,
   type TrafficTrend,
 } from '#shared/utils/traffic-corridors'
@@ -34,9 +43,31 @@ export interface CorridorLatest {
   recordedAt: Date
 }
 
+export type CorridorSource = 'GOOGLE' | 'SENSORS'
+
+export interface CorridorIncident {
+  type: string
+  description: string
+  road: string
+  direction: string
+  latitude: number
+  longitude: number
+  /** road_and_direction_match, or possible when the feed's road or direction is broad. */
+  match: string
+  distanceMeters: number
+}
+
 export interface CorridorView {
   id: string
   name: string
+  source: CorridorSource
+  /** SENSORS: share of the route NYC DOT sensors cover. */
+  sensorCoverage: number | null
+  /** SENSORS: share timed by a live sensor in the latest check. */
+  liveCoverage: number | null
+  incidents: CorridorIncident[]
+  /** ok · not_configured · error · stale · null (Google corridors) */
+  incidentStatus: string | null
   origin: CorridorPlace
   destination: CorridorPlace
   via: CorridorPlace[]
@@ -108,10 +139,25 @@ function latestFrom(rows: SnapshotRow[], usualPool: SnapshotRow[], timeZone: str
   }
 }
 
-function toView(corridor: TrafficCorridor, viewer: Viewer, latest: CorridorLatest | null, spark: number[], segments: CorridorSegment[]): CorridorView {
+interface LastExtras {
+  segments: CorridorSegment[]
+  coverage: number | null
+  incidents: CorridorIncident[]
+  incidentStatus: string | null
+}
+
+const NO_EXTRAS: LastExtras = { segments: [], coverage: null, incidents: [], incidentStatus: null }
+
+function toView(corridor: TrafficCorridor, viewer: Viewer, latest: CorridorLatest | null, spark: number[], extras: LastExtras): CorridorView {
+  const source: CorridorSource = corridor.source === 'SENSORS' ? 'SENSORS' : 'GOOGLE'
   return {
     id: corridor.id,
     name: corridor.name,
+    source,
+    sensorCoverage: corridor.sensorCoverage,
+    liveCoverage: source === 'SENSORS' ? extras.coverage : null,
+    incidents: extras.incidents,
+    incidentStatus: source === 'SENSORS' ? extras.incidentStatus : null,
     origin: corridor.origin,
     destination: corridor.destination,
     via: corridor.via,
@@ -124,7 +170,28 @@ function toView(corridor: TrafficCorridor, viewer: Viewer, latest: CorridorLates
     canEdit: viewer.isAdmin || corridor.createdByUserId === viewer.userId,
     latest,
     spark,
-    segments,
+    segments: extras.segments,
+  }
+}
+
+async function lastExtras(db: Database, corridorId: string): Promise<LastExtras> {
+  const [last] = await db
+    .select({
+      segments: trafficCorridorSnapshots.segments,
+      coverage: trafficCorridorSnapshots.coverage,
+      incidents: trafficCorridorSnapshots.incidents,
+      incidentStatus: trafficCorridorSnapshots.incidentStatus,
+    })
+    .from(trafficCorridorSnapshots)
+    .where(eq(trafficCorridorSnapshots.corridorId, corridorId))
+    .orderBy(desc(trafficCorridorSnapshots.recordedAt))
+    .limit(1)
+  if (!last) return NO_EXTRAS
+  return {
+    segments: asSegments(last.segments),
+    coverage: last.coverage,
+    incidents: Array.isArray(last.incidents) ? last.incidents as CorridorIncident[] : [],
+    incidentStatus: last.incidentStatus,
   }
 }
 
@@ -148,16 +215,8 @@ export async function listCorridors(db: Database, companyId: string, viewer: Vie
     byCorridor.set(row.corridorId, list)
   }
 
-  const segmentsById = new Map<string, CorridorSegment[]>()
-  for (const id of ids) {
-    const [last] = await db
-      .select({ segments: trafficCorridorSnapshots.segments })
-      .from(trafficCorridorSnapshots)
-      .where(eq(trafficCorridorSnapshots.corridorId, id))
-      .orderBy(desc(trafficCorridorSnapshots.recordedAt))
-      .limit(1)
-    segmentsById.set(id, asSegments(last?.segments))
-  }
+  const extrasById = new Map<string, LastExtras>()
+  for (const id of ids) extrasById.set(id, await lastExtras(db, id))
 
   const sparkSince = Date.now() - 6 * 60 * 60 * 1000
   const views = corridors.map((corridor) => {
@@ -168,7 +227,7 @@ export async function listCorridors(db: Database, companyId: string, viewer: Vie
       viewer,
       latestFrom(history, history, timeZone),
       recent.map(row => Math.round((row.travelTimeSeconds / 60) * 10) / 10),
-      segmentsById.get(corridor.id) ?? [],
+      extrasById.get(corridor.id) ?? NO_EXTRAS,
     )
   })
 
@@ -199,12 +258,7 @@ export async function corridorDetail(db: Database, corridor: TrafficCorridor, vi
     .where(and(eq(trafficCorridorSnapshots.corridorId, corridor.id), gte(trafficCorridorSnapshots.recordedAt, new Date(Date.now() - CORRIDOR_RETENTION_MS))))
     .orderBy(asc(trafficCorridorSnapshots.recordedAt))
 
-  const [last] = await db
-    .select({ segments: trafficCorridorSnapshots.segments })
-    .from(trafficCorridorSnapshots)
-    .where(eq(trafficCorridorSnapshots.corridorId, corridor.id))
-    .orderBy(desc(trafficCorridorSnapshots.recordedAt))
-    .limit(1)
+  const extras = await lastExtras(db, corridor.id)
 
   const rangeMs = range === 'week' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000
   const since = Date.now() - rangeMs
@@ -215,7 +269,7 @@ export async function corridorDetail(db: Database, corridor: TrafficCorridor, vi
   const week = all.filter(row => row.recordedAt.getTime() >= Date.now() - 7 * 24 * 60 * 60 * 1000)
 
   return {
-    corridor: toView(corridor, viewer, latestFrom(all, all, timeZone), [], asSegments(last?.segments)),
+    corridor: toView(corridor, viewer, latestFrom(all, all, timeZone), [], extras),
     range,
     history: points.map(point => ({
       recordedAt: point.recordedAt,
@@ -248,12 +302,68 @@ function placesOf(corridor: Pick<TrafficCorridor, 'origin' | 'via' | 'destinatio
   return [corridor.origin, ...corridor.via, corridor.destination]
 }
 
+/** NYC DOT links along a route, from the engine's sensor list. Free: no upstream request. */
+export async function matchRouteSensors(config: RoutingConfig, geometry: LatLon[], lengthMeters: number) {
+  const sensors = await useTrafficEngine(config.engineUrl).sensors()
+  const matches = matchSensorsToRoute(geometry, sensors.map(s => ({ id: String(s.id), name: s.name, geometry: s.geometry })))
+  return { matches, coverage: sensorCoverage(matches, lengthMeters), sensorsKnown: sensors.length }
+}
+
+/** The engine's copy of a SENSORS corridor: one-way, forward only, the route line for incident matching. */
+export function engineCorridorBody(name: string, geometry: LatLon[], matches: SensorMatch[]): EngineCorridorBody {
+  return {
+    name: name.slice(0, 120),
+    provider: 'nyc_dot',
+    points: engineRoutePoints(geometry),
+    forward: { label: 'Yard Link corridor', link_ids: matches.map(m => m.linkId) },
+    reverse: { label: 'Not watched', link_ids: [] },
+    incident_road: '',
+    incident_radius_m: 150,
+  }
+}
+
+function asMatches(value: unknown): SensorMatch[] {
+  return Array.isArray(value) ? value as SensorMatch[] : []
+}
+
+/**
+ * Rebuilds the corridor's truck route when the truck profile changed (or it
+ * has none). For a SENSORS corridor, the sensors are matched again and the
+ * engine's copy replaced. Returns the corridor as it now stands.
+ */
+async function ensureCurrentRoute(db: Database, corridor: TrafficCorridor, config: RoutingConfig): Promise<TrafficCorridor> {
+  const profileKey = truckProfileKey(config.truckProfile)
+  if (corridor.geometry.length >= 2 && corridor.routeProfileKey === profileKey) return corridor
+
+  const route = await buildTruckRoute(config, placesOf(corridor))
+  const patch: Partial<typeof trafficCorridors.$inferInsert> = {
+    geometry: route.geometry,
+    lengthMeters: route.lengthMeters,
+    truckFreeFlowSeconds: route.durationSeconds,
+    routeProfileKey: profileKey,
+    updatedAt: new Date(),
+  }
+  if (corridor.source === 'SENSORS') {
+    const { matches, coverage } = await matchRouteSensors(config, route.geometry, route.lengthMeters)
+    patch.sensorMatches = matches
+    patch.sensorCoverage = coverage
+    if (matches.length) {
+      const engine = useTrafficEngine(config.engineUrl)
+      const body = engineCorridorBody(corridor.name, route.geometry, matches)
+      if (corridor.engineCorridorId != null) await engine.replaceCorridor(corridor.engineCorridorId, body)
+      else patch.engineCorridorId = (await engine.createCorridor(body)).id
+    }
+  }
+  const [updated] = await db.update(trafficCorridors).set(patch).where(eq(trafficCorridors.id, corridor.id)).returning()
+  return updated ?? corridor
+}
+
 const inFlight = new Map<string, Promise<void>>()
 
 /**
- * One check: rebuild the truck route first if the truck profile changed (or
- * there is none), then ask Google for live traffic along it and store the
- * reading. Concurrent callers for the same corridor share one check.
+ * One Google check: rebuild the truck route first if the truck profile
+ * changed, then ask Google for live traffic along it and store the reading.
+ * Concurrent callers for the same corridor share one check.
  */
 export function checkCorridor(db: Database, corridorId: string, config: RoutingConfig): Promise<void> {
   const existing = inFlight.get(corridorId)
@@ -261,34 +371,24 @@ export function checkCorridor(db: Database, corridorId: string, config: RoutingC
 
   const run = (async () => {
     try {
-      const [corridor] = await db.select().from(trafficCorridors).where(eq(trafficCorridors.id, corridorId)).limit(1)
-      if (!corridor) return
+      const [found] = await db.select().from(trafficCorridors).where(eq(trafficCorridors.id, corridorId)).limit(1)
+      if (!found) return
+      if (found.source === 'SENSORS') {
+        await syncSensorCorridors(db, config, [found.id])
+        return
+      }
 
       try {
-        let geometry = corridor.geometry
-        let truckFreeFlow = corridor.truckFreeFlowSeconds
-        const profileKey = truckProfileKey(config.truckProfile)
-        if (geometry.length < 2 || corridor.routeProfileKey !== profileKey) {
-          const route = await buildTruckRoute(config, placesOf(corridor))
-          geometry = route.geometry
-          truckFreeFlow = route.durationSeconds
-          await db.update(trafficCorridors).set({
-            geometry,
-            lengthMeters: route.lengthMeters,
-            truckFreeFlowSeconds: truckFreeFlow,
-            routeProfileKey: profileKey,
-            updatedAt: new Date(),
-          }).where(eq(trafficCorridors.id, corridor.id))
-        }
-
+        const corridor = await ensureCurrentRoute(db, found, config)
         if (!config.googleMapsApiKey) throw new Error('Add a Google Maps API key under Settings to check traffic.')
-        const reading = await googleTrafficAlong(config.googleMapsApiKey, geometry)
+        const reading = await googleTrafficAlong(config.googleMapsApiKey, corridor.geometry)
 
         await db.insert(trafficCorridorSnapshots).values({
           corridorId: corridor.id,
+          source: 'GOOGLE',
           travelTimeSeconds: reading.travelTimeSeconds,
           staticSeconds: reading.staticSeconds,
-          truckEtaSeconds: truckEtaSeconds(truckFreeFlow, reading),
+          truckEtaSeconds: truckEtaSeconds(corridor.truckFreeFlowSeconds, reading),
           delaySeconds: reading.delaySeconds,
           distanceMeters: reading.distanceMeters,
           level: reading.level,
@@ -304,7 +404,7 @@ export function checkCorridor(db: Database, corridorId: string, config: RoutingC
         // like the others instead of being retried (and billed) every minute.
         await db.update(trafficCorridors)
           .set({ lastPolledAt: new Date(), lastError: message.slice(0, 300) })
-          .where(eq(trafficCorridors.id, corridor.id))
+          .where(eq(trafficCorridors.id, found.id))
         throw error
       }
     }
@@ -317,18 +417,134 @@ export function checkCorridor(db: Database, corridorId: string, config: RoutingC
   return run
 }
 
+function toIncidents(raw: EngineIncident[] | undefined): CorridorIncident[] {
+  return (raw ?? []).slice(0, 10).map(e => ({
+    type: String(e.type ?? 'Incident').slice(0, 100),
+    description: String(e.description ?? '').slice(0, 400),
+    road: String(e.road ?? '').slice(0, 120),
+    direction: String(e.direction ?? '').slice(0, 40),
+    latitude: Number(e.latitude),
+    longitude: Number(e.longitude),
+    match: String(e.match ?? 'possible'),
+    distanceMeters: Number(e.distance_from_corridor_m ?? 0),
+  }))
+}
+
+let sensorSyncRunning: Promise<void> | null = null
+
+/**
+ * SENSORS corridors: read every reading the engine holds in one local call
+ * (the engine polls NYC DOT on its own; this costs nothing upstream) and
+ * store a snapshot for each corridor whose engine reading is newer than the
+ * last one stored. Missing engine copies (say, a wiped engine volume) are
+ * recreated.
+ */
+export async function syncSensorCorridors(db: Database, config: RoutingConfig, onlyIds?: string[]): Promise<void> {
+  if (sensorSyncRunning) return sensorSyncRunning
+  sensorSyncRunning = (async () => {
+    const all = await db.select().from(trafficCorridors).where(and(eq(trafficCorridors.enabled, true), eq(trafficCorridors.source, 'SENSORS')))
+    const corridors = onlyIds ? all.filter(c => onlyIds.includes(c.id)) : all
+    if (!corridors.length) return
+
+    const engine = useTrafficEngine(config.engineUrl)
+    let live: EngineLive[]
+    try {
+      live = await engine.liveAll()
+    }
+    catch (error) {
+      const message = error instanceof Error ? error.message : 'The traffic engine is not reachable right now.'
+      for (const c of corridors) await db.update(trafficCorridors).set({ lastError: message }).where(eq(trafficCorridors.id, c.id))
+      return
+    }
+    const byEngineId = new Map(live.map(l => [l.corridor_id, l]))
+
+    for (const found of corridors) {
+      try {
+        const corridor = await ensureCurrentRoute(db, found, config)
+        const matches = asMatches(corridor.sensorMatches)
+        if (!matches.length) {
+          await db.update(trafficCorridors)
+            .set({ lastError: 'No NYC DOT sensors lie along this route. Switch it to Google for live traffic.' })
+            .where(eq(trafficCorridors.id, corridor.id))
+          continue
+        }
+        if (corridor.engineCorridorId == null || !byEngineId.has(corridor.engineCorridorId)) {
+          const created = await engine.createCorridor(engineCorridorBody(corridor.name, corridor.geometry, matches))
+          await db.update(trafficCorridors).set({ engineCorridorId: created.id }).where(eq(trafficCorridors.id, corridor.id))
+          continue // The engine fills it on its next poll.
+        }
+
+        const reading = byEngineId.get(corridor.engineCorridorId)!
+        const checkedAt = reading.checked_at ? new Date(reading.checked_at) : null
+        if (!checkedAt || Number.isNaN(checkedAt.getTime())) continue
+        if (corridor.lastPolledAt && checkedAt <= corridor.lastPolledAt) continue
+
+        const result = sensorCorridorReading({
+          routeMeters: corridor.lengthMeters,
+          truckFreeFlowSeconds: corridor.truckFreeFlowSeconds,
+          matches,
+          live: (reading.forward.segments ?? []).map(s => ({ id: String(s.id), travel_time_seconds: s.travel_time_seconds, speed_mph: s.speed_mph })),
+        })
+        if (!result) {
+          await db.update(trafficCorridors)
+            .set({ lastPolledAt: checkedAt, lastError: 'None of this route\'s NYC DOT sensors has a current reading.' })
+            .where(eq(trafficCorridors.id, corridor.id))
+          continue
+        }
+
+        await db.insert(trafficCorridorSnapshots).values({
+          corridorId: corridor.id,
+          source: 'SENSORS',
+          travelTimeSeconds: result.travelTimeSeconds,
+          staticSeconds: result.staticSeconds,
+          truckEtaSeconds: result.truckEtaSeconds,
+          delaySeconds: result.delaySeconds,
+          distanceMeters: result.distanceMeters,
+          level: result.level,
+          segments: result.segments,
+          coverage: result.coverage,
+          incidents: reading.forward.incident_status === 'ok' ? toIncidents(reading.forward.incidents) : [],
+          incidentStatus: reading.forward.incident_status ?? null,
+          recordedAt: checkedAt,
+        })
+        await db.update(trafficCorridors)
+          .set({ lastPolledAt: checkedAt, lastError: null })
+          .where(eq(trafficCorridors.id, corridor.id))
+      }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        await db.update(trafficCorridors).set({ lastError: message.slice(0, 300) }).where(eq(trafficCorridors.id, found.id))
+        if (!(error instanceof TrafficEngineError)) console.warn('[corridor-sensors]', found.id, message)
+      }
+    }
+  })().finally(() => {
+    sensorSyncRunning = null
+  })
+  return sensorSyncRunning
+}
+
 let lastPrune = 0
 
 /**
- * The background tick: check every enabled corridor whose turn has come, if
- * the feature is on, a Google key is saved, and it's within active hours.
+ * The background tick. SENSORS corridors sync from the engine every tick
+ * (free). GOOGLE corridors are checked when their turn has come, if a key is
+ * saved and it's within active hours.
  */
 export async function runDueCorridorChecks(db: Database, timeZone: string): Promise<{ checked: number, intervalMinutes: number }> {
   const settings = await loadCompanySettings(db, { fresh: true })
   if (!settings.trafficCorridorsEnabled) return { checked: 0, intervalMinutes: 0 }
   const config = await loadRoutingConfig(db, { fresh: true })
-  if (!config.googleMapsApiKey) return { checked: 0, intervalMinutes: 0 }
 
+  await syncSensorCorridors(db, config).catch((error) => {
+    console.warn('[corridor-sensors]', error instanceof Error ? error.message : error)
+  })
+
+  if (Date.now() - lastPrune > 60 * 60 * 1000) {
+    lastPrune = Date.now()
+    await db.delete(trafficCorridorSnapshots).where(lt(trafficCorridorSnapshots.recordedAt, new Date(Date.now() - CORRIDOR_RETENTION_MS)))
+  }
+
+  if (!config.googleMapsApiKey) return { checked: 0, intervalMinutes: 0 }
   const enabledCount = await countEnabledCorridors(db)
   const intervalMinutes = effectiveCorridorIntervalMinutes(enabledCount, config.schedule)
   if (!isWithinActiveHours(new Date(), config.schedule, timeZone)) return { checked: 0, intervalMinutes }
@@ -338,7 +554,7 @@ export async function runDueCorridorChecks(db: Database, timeZone: string): Prom
   const corridors = await db
     .select({ id: trafficCorridors.id, lastPolledAt: trafficCorridors.lastPolledAt })
     .from(trafficCorridors)
-    .where(eq(trafficCorridors.enabled, true))
+    .where(and(eq(trafficCorridors.enabled, true), eq(trafficCorridors.source, 'GOOGLE')))
 
   let checked = 0
   for (const corridor of corridors) {
@@ -350,11 +566,6 @@ export async function runDueCorridorChecks(db: Database, timeZone: string): Prom
     catch (error) {
       console.warn('[corridor-check]', corridor.id, error instanceof Error ? error.message : error)
     }
-  }
-
-  if (Date.now() - lastPrune > 60 * 60 * 1000) {
-    lastPrune = Date.now()
-    await db.delete(trafficCorridorSnapshots).where(lt(trafficCorridorSnapshots.recordedAt, new Date(Date.now() - CORRIDOR_RETENTION_MS)))
   }
 
   return { checked, intervalMinutes }

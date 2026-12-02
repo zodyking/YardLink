@@ -1,0 +1,3 @@
+# Only for the opt-in `browser` image target (experimental Google browser mode).
+-r requirements.txt
+playwright==1.57.0

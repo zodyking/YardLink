@@ -4,6 +4,7 @@ import { companies, trafficCorridors } from '../database/schema'
 import { loadPrimaryCompany } from './company'
 import type { DbExecutor } from './db'
 import { openSecret, sealSecret } from './secret-box'
+import { DEFAULT_TRAFFIC_ENGINE_URL } from '../services/traffic-engine'
 import {
   CORRIDOR_BUDGET_SHARE,
   DEFAULT_CORRIDOR_SCHEDULE,
@@ -25,6 +26,8 @@ export interface RoutingConfig {
   googleMapsApiKey: string
   /** Where the app reaches Valhalla. The compose stack runs it at http://valhalla:8002. */
   valhallaUrl: string
+  /** Where the app reaches the Traffic Engine. The compose stack runs it at http://traffic-engine:8080. */
+  engineUrl: string
   truckProfile: TruckProfile
   schedule: CorridorSchedule
 }
@@ -66,6 +69,9 @@ export const routingInputSchema = z.object({
   clearGoogleMapsApiKey: z.literal(true).optional(),
   valhallaUrl: z.string().trim().max(300)
     .refine(value => !value || /^https?:\/\/[^\s/]+/i.test(value), 'Enter an address like http://valhalla:8002')
+    .optional(),
+  engineUrl: z.string().trim().max(300)
+    .refine(value => !value || /^https?:\/\/[^\s/]+/i.test(value), 'Enter an address like http://traffic-engine:8080')
     .optional(),
   truckProfile: truckProfileSchema.optional(),
   schedule: corridorScheduleSchema.optional(),
@@ -129,6 +135,7 @@ function configFromSettings(settings: Record<string, unknown> | null | undefined
   return {
     googleMapsApiKey: openSecret(text(raw.googleMapsApiKey)) || text(process.env.NUXT_GOOGLE_MAPS_API_KEY),
     valhallaUrl: (text(raw.valhallaUrl) || text(process.env.NUXT_VALHALLA_URL) || DEFAULT_VALHALLA_URL).replace(/\/+$/, ''),
+    engineUrl: (text(raw.engineUrl) || text(process.env.NUXT_TRAFFIC_ENGINE_URL) || DEFAULT_TRAFFIC_ENGINE_URL).replace(/\/+$/, ''),
     truckProfile: profileFrom(raw.truckProfile),
     schedule: scheduleFrom(raw.schedule),
   }
@@ -154,6 +161,7 @@ export async function saveRoutingConfig(db: DbExecutor, companyId: string, input
   if (input.clearGoogleMapsApiKey) delete routing.googleMapsApiKey
   else if (input.googleMapsApiKey) routing.googleMapsApiKey = sealSecret(input.googleMapsApiKey)
   if (input.valhallaUrl !== undefined) routing.valhallaUrl = input.valhallaUrl.replace(/\/+$/, '')
+  if (input.engineUrl !== undefined) routing.engineUrl = input.engineUrl.replace(/\/+$/, '')
   if (input.truckProfile) routing.truckProfile = input.truckProfile
   if (input.schedule) {
     routing.schedule = { ...input.schedule, activeDays: [...new Set(input.schedule.activeDays)].sort() }
@@ -166,10 +174,10 @@ export async function saveRoutingConfig(db: DbExecutor, companyId: string, input
   return cached
 }
 
+/** Enabled corridors that use Google; sensor corridors are free and don't count toward the allowance. */
 export async function countEnabledCorridors(db: DbExecutor, companyId?: string): Promise<number> {
-  const where = companyId
-    ? and(eq(trafficCorridors.enabled, true), eq(trafficCorridors.companyId, companyId))
-    : eq(trafficCorridors.enabled, true)
+  const base = and(eq(trafficCorridors.enabled, true), eq(trafficCorridors.source, 'GOOGLE'))
+  const where = companyId ? and(base, eq(trafficCorridors.companyId, companyId)) : base
   const [row] = await db.select({ value: count() }).from(trafficCorridors).where(where)
   return Number(row?.value ?? 0)
 }
@@ -183,6 +191,7 @@ export async function summarizeRouting(db: DbExecutor, config: RoutingConfig) {
     hasGoogleKey: Boolean(config.googleMapsApiKey),
     googleKeyHint: config.googleMapsApiKey ? config.googleMapsApiKey.slice(-4) : '',
     valhallaUrl: config.valhallaUrl,
+    engineUrl: config.engineUrl,
     truckProfile: config.truckProfile,
     schedule: config.schedule,
     enabledCorridors: corridors,

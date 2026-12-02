@@ -10,6 +10,10 @@ CREATE TABLE "traffic_corridors" (
 	"truck_free_flow_seconds" integer DEFAULT 0 NOT NULL,
 	"route_profile_key" text DEFAULT '' NOT NULL,
 	"enabled" boolean DEFAULT true NOT NULL,
+	"source" text DEFAULT 'GOOGLE' NOT NULL,
+	"engine_corridor_id" integer,
+	"sensor_matches" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"sensor_coverage" real,
 	"created_by_user_id" uuid,
 	"last_polled_at" timestamp with time zone,
 	"last_error" text,
@@ -33,6 +37,10 @@ CREATE TABLE "traffic_corridor_snapshots" (
 	"distance_meters" integer DEFAULT 0 NOT NULL,
 	"level" integer DEFAULT 1 NOT NULL,
 	"segments" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"source" text DEFAULT 'GOOGLE' NOT NULL,
+	"coverage" real,
+	"incidents" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"incident_status" text,
 	"recorded_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint

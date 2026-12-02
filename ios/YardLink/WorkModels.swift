@@ -1206,9 +1206,38 @@ struct CorridorLatest: Decodable, Hashable {
     let recordedAt: Date
 }
 
+/// Where a corridor's live traffic comes from.
+enum CorridorSource: String, Codable, Hashable {
+    /// Google Maps (counts toward the free monthly allowance).
+    case google = "GOOGLE"
+    /// NYC DOT speed sensors through the Traffic Engine (free, NYC roads only).
+    case sensors = "SENSORS"
+}
+
+/// A 511NY incident near a sensor corridor's route.
+struct CorridorIncident: Decodable, Hashable {
+    let type: String
+    let description: String
+    let road: String
+    let direction: String
+    let latitude: Double
+    let longitude: Double
+    /// road_and_direction_match, or possible when the feed's road or direction is broad.
+    let match: String
+    let distanceMeters: Double
+}
+
 struct TrafficCorridor: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
+    let source: CorridorSource
+    /// Sensors: share of the route NYC DOT links cover, 0–1.
+    let sensorCoverage: Double?
+    /// Sensors: share a live sensor timed in the latest check.
+    let liveCoverage: Double?
+    let incidents: [CorridorIncident]
+    /// ok · not_configured · error · stale — an empty list only means "clear" when ok.
+    let incidentStatus: String?
     let origin: CorridorPlace
     let destination: CorridorPlace
     let via: [CorridorPlace]
@@ -1278,6 +1307,8 @@ struct CorridorRoutePreview: Decodable {
         let warnings: [String]
     }
     let route: Route
+    /// How much of the route NYC DOT sensors cover; nil when the sensor source isn't available.
+    let sensorCoverage: Double?
 }
 
 struct CorridorRouteRequest: Encodable {
@@ -1291,6 +1322,7 @@ struct CorridorCreateRequest: Encodable {
     let origin: CorridorPlace
     let destination: CorridorPlace
     let via: [CorridorPlace]
+    let source: CorridorSource
 }
 
 struct CorridorPatchRequest: Encodable {
@@ -1300,4 +1332,42 @@ struct CorridorPatchRequest: Encodable {
 
 struct CorridorDeleteReply: Decodable {
     let ok: Bool
+}
+
+// MARK: - Server-side maps helpers
+
+/// One address match from the server's geocoder (the phone never asks an outside service).
+struct GeocodeHit: Decodable, Hashable {
+    let displayName: String
+    let latitude: Double
+    let longitude: Double
+    let addressLine1: String?
+    let city: String?
+    let state: String?
+}
+
+struct GeocodeSearchReply: Decodable {
+    let available: Bool
+    let results: [GeocodeHit]
+}
+
+struct GeocodeReverseReply: Decodable {
+    let available: Bool
+    let result: GeocodeHit?
+}
+
+struct RoutingPoint: Encodable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct RoutingEtaRequest: Encodable {
+    let from: RoutingPoint
+    let to: RoutingPoint
+}
+
+/// Truck distance and time from the server's Valhalla.
+struct RoutingEtaReply: Decodable {
+    let meters: Double
+    let seconds: Double
 }
