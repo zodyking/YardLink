@@ -455,7 +455,7 @@ struct PickupWizardView: View {
 }
 
 /// The question a step asks, above its answers.
-private struct StepPrompt: View {
+struct StepPrompt: View {
     let text: String
 
     var body: some View {

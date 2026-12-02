@@ -1,12 +1,10 @@
 import SwiftUI
 
-/// Record a trip the driver ran without the app — forgot to log it live, or
-/// it happened before they started using it — with the real equipment and
-/// stops entered up front. Mirrors POST /api/trips/manual, which writes the
-/// trip straight to its finished state (the same pool/chassis end-state a
-/// live pickup-then-drop-off would leave) and syncs the driver's time card
-/// for the dates it covers, so history reads the same either way. A swap
-/// records the empty in and the load out together (POST /api/trips/manual-swap).
+/// Record a trip the driver ran without the app, one question to a screen
+/// like New Pickup. Container and bare-chassis trips and bobtails go to
+/// POST /api/trips/manual, which writes the finished trip (and the pool and
+/// chassis state a live run would leave); a swap records the empty in and the
+/// load out together through POST /api/trips/manual-swap.
 struct ManualTripEntrySheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -17,12 +15,20 @@ struct ManualTripEntrySheet: View {
     var startKind = "CONTAINER"
     let onSaved: (String) -> Void
 
+    private enum Step: Hashable {
+        case kind
+        case emptyBox, emptyLine, emptySize, emptyChassis, swapStop
+        case box, line, size, load, seal, chassis
+        case origin, destination, times, details, review
+    }
+
+    @State private var step: Step = .kind
     @State private var kind = "CONTAINER"
     @State private var containerNumber = ""
     @State private var containerType: String?
     @State private var equipmentType: String?
     @State private var chassisNumber = ""
-    @State private var isLoaded = false
+    @State private var isLoaded: Bool?
     @State private var sealNumber = ""
     @State private var originId: String?
     @State private var originName: String?
@@ -33,7 +39,7 @@ struct ManualTripEntrySheet: View {
     @State private var droppedOffAt = Date()
     @State private var notes = ""
     /// Swap only: the empty dropped, and the stop and time of the swap. The
-    /// fields above then describe the load picked up there.
+    /// load fields above describe what was picked up there.
     @State private var emptyNumber = ""
     @State private var emptyType: String?
     @State private var emptySize: String?
@@ -41,157 +47,205 @@ struct ManualTripEntrySheet: View {
     @State private var swapId: String?
     @State private var swapName: String?
     @State private var swappedAt = Date()
-    @State private var pickingOrigin = false
-    @State private var pickingDestination = false
-    @State private var pickingSwap = false
+    @State private var locations: [LocationListItem] = []
+    @State private var locationsLoading = true
+    @State private var locationSearch = ""
+    @State private var started = false
     @State private var saving = false
     @State private var errorMessage: String?
-
 
     private var isBareChassis: Bool { kind == "BARE_CHASSIS" }
     private var isSwap: Bool { kind == "SWAP" }
     private var isBobtail: Bool { kind == "BOBTAIL" }
-    private var check: Marking.ContainerCheck { Marking.checkContainer(containerNumber) }
-    private var chassisOk: Bool { Self.chassisOk(chassisNumber) }
+
+    /// The questions this kind of trip asks, in order.
+    private var steps: [Step] {
+        switch kind {
+        case "BARE_CHASSIS": return [.kind, .chassis, .origin, .destination, .times, .details, .review]
+        case "BOBTAIL": return [.kind, .origin, .destination, .times, .details, .review]
+        case "SWAP":
+            return [.kind, .origin, .emptyBox, .emptyLine, .emptySize, .emptyChassis, .swapStop,
+                    .box, .line, .size, .seal, .chassis, .destination, .times, .details, .review]
+        default:
+            var list: [Step] = [.kind, .box, .line, .size, .load]
+            if isLoaded == true { list.append(.seal) }
+            return list + [.chassis, .origin, .destination, .times, .details, .review]
+        }
+    }
+
+    private var stepIndex: Int { steps.firstIndex(of: step) ?? 0 }
+    private var progress: Double { Double(stepIndex + 1) / Double(steps.count) }
+
+    private static func chassisOk(_ number: String) -> Bool { number.isEmpty || Marking.isCompleteChassis(number) }
+
     private var timesInOrder: Bool {
         isSwap ? pickedUpAt <= swappedAt && swappedAt <= droppedOffAt : droppedOffAt >= pickedUpAt
     }
 
-    private static func chassisOk(_ number: String) -> Bool { number.isEmpty || Marking.isCompleteChassis(number) }
+    private var title: String {
+        switch step {
+        case .kind: return "Record a Trip"
+        case .emptyBox, .emptyLine, .emptySize, .emptyChassis: return "Empty Dropped"
+        case .swapStop: return "Swap"
+        case .box, .line, .size, .load, .seal:
+            return isSwap ? "Load Picked Up" : "Container"
+        case .chassis: return "Chassis"
+        case .origin: return isSwap ? "Empty From" : "Started At"
+        case .destination: return isSwap ? "Load To" : "Ended At"
+        case .times: return "Times"
+        case .details: return "Details"
+        case .review: return "Review"
+        }
+    }
 
-    private var canSave: Bool {
-        guard originId != nil, destinationId != nil, timesInOrder else { return false }
-        if isBobtail { return true }
-        if isBareChassis { return Marking.isCompleteChassis(chassisNumber) }
-        let loadOk = check.structureValid && containerType != nil && equipmentType != nil && chassisOk
-        guard isSwap else { return loadOk }
-        return loadOk && swapId != nil
-            && Marking.checkContainer(emptyNumber).structureValid && emptyType != nil && emptySize != nil
-            && Self.chassisOk(emptyChassis)
-            && !sealNumber.trimmingCharacters(in: .whitespaces).isEmpty
+    /// Steps that take typing keep a Continue button; the rest move on when
+    /// an answer is tapped.
+    private var showsContinue: Bool {
+        [.box, .emptyBox, .seal, .chassis, .emptyChassis, .times, .details].contains(step)
+    }
+
+    private var canContinue: Bool {
+        switch step {
+        case .box:
+            let normalized = Marking.normalize(containerNumber)
+            return Marking.checkContainer(containerNumber).structureValid
+                && !(isSwap && normalized == Marking.normalize(emptyNumber))
+        case .emptyBox: return Marking.checkContainer(emptyNumber).structureValid
+        case .seal: return !sealNumber.trimmingCharacters(in: .whitespaces).isEmpty
+        case .chassis: return isBareChassis ? Marking.isCompleteChassis(chassisNumber) : Self.chassisOk(chassisNumber)
+        case .emptyChassis: return Self.chassisOk(emptyChassis)
+        case .times: return timesInOrder
+        default: return true
+        }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let errorMessage { ErrorBanner(message: errorMessage) }
-                    if let gap {
-                        Banner(kind: .info, message: "This records the \(isBobtail ? "bobtail" : "trip") missing between \(gap.fromName) and \(gap.toName).")
-                    }
+            VStack(spacing: 0) {
+                ProgressView(value: progress)
+                    .tint(Brand.linkBlue)
+                    .accessibilityLabel("Step \(stepIndex + 1) of \(steps.count)")
 
-                    FieldLabel(text: "What moved?")
-                    SegmentChoice(
-                        options: [("CONTAINER", "Container"), ("BARE_CHASSIS", "Chassis"), ("SWAP", "Swap"), ("BOBTAIL", "Bobtail")],
-                        selected: kind
-                    ) { kind = $0 }
-
-                    if isSwap {
-                        swapFields
-                    } else if isBobtail {
-                        // The tractor alone: where from, where to, and when.
-                        stopField(title: "Left from", name: originName, placeholder: "Where did you leave from?") { pickingOrigin = true }
-                        stopField(title: "Drove to", name: destinationName, placeholder: "Where did you go?") { pickingDestination = true }
-                        timeField("Left", $pickedUpAt)
-                        timeField("Arrived", $droppedOffAt)
-                    } else {
-                        if !isBareChassis {
-                            containerFields(number: $containerNumber, line: $containerType, size: $equipmentType)
-                            loadChoice
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let errorMessage { ErrorBanner(message: errorMessage) }
+                        if let gap, stepIndex <= 1 {
+                            Banner(kind: .info, message: "Fills the gap between \(gap.fromName) and \(gap.toName).")
                         }
-                        chassisField(title: isBareChassis ? "Chassis number" : "Chassis number (optional)", number: $chassisNumber)
-
-                        stopField(title: "Origin", name: originName, placeholder: "Where did it start?") { pickingOrigin = true }
-                        stopField(title: "Destination", name: destinationName, placeholder: "Where did it end?") { pickingDestination = true }
-
-                        timeField("Picked up", $pickedUpAt)
-                        timeField("Dropped off", $droppedOffAt)
+                        stepContent
                     }
-                    if !timesInOrder {
-                        Text(isSwap ? "Times should run: empty picked up, swap, load dropped off." : isBobtail ? "Arrival should be after leaving." : "Drop-off should be after pickup.")
-                            .font(.footnote)
-                            .foregroundColor(Brand.danger)
-                    }
-
-                    if !isBobtail {
-                        FieldLabel(text: "Customer (optional)")
-                        FieldBox {
-                            TextField("Customer", text: $customer)
-                        }
-                    }
-
-                    FieldLabel(text: "Notes (optional)")
-                    FieldBox {
-                        TextField("What happened", text: $notes, axis: .vertical)
-                            .lineLimit(3...6)
-                    }
-
-                    Button(saving ? "Saving…" : (isSwap ? "Save Swap" : isBobtail ? "Save Bobtail" : "Save Trip")) { Task { await save() } }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(saving || !canSave)
+                    .padding(16)
+                    .animation(.easeInOut(duration: 0.2), value: step)
                 }
-                .padding(16)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
             .screenBackground()
-            .navigationTitle("Record a Trip")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .lightBar()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if stepIndex > 0 {
+                        Button { back() } label: { Label("Back", systemImage: "chevron.left") }
+                    } else {
+                        Button("Close") { dismiss() }
+                    }
                 }
             }
-            .sheet(isPresented: $pickingOrigin) {
-                LocationPickerSheet(title: "Origin", selectedId: originId) { location, _ in
-                    originId = location.id
-                    originName = location.name
-                }
-                .sheetChrome()
-            }
-            .sheet(isPresented: $pickingDestination) {
-                LocationPickerSheet(title: "Destination", selectedId: destinationId, excludeId: isSwap ? swapId : originId) { location, _ in
-                    destinationId = location.id
-                    destinationName = location.name
-                }
-                .sheetChrome()
-            }
-            .sheet(isPresented: $pickingSwap) {
-                LocationPickerSheet(title: "Swap at", selectedId: swapId, excludeId: originId) { location, _ in
-                    swapId = location.id
-                    swapName = location.name
-                }
-                .sheetChrome()
-            }
-            .onAppear(perform: prefillFromGap)
+            .safeAreaInset(edge: .bottom) { bottomBar }
+            .task { await begin() }
         }
     }
 
-    /// Empty dropped, then the swap stop, then the load picked up there.
+    // MARK: Steps
+
     @ViewBuilder
-    private var swapFields: some View {
-        SectionTitle(text: "Empty dropped")
-        containerFields(number: $emptyNumber, line: $emptyType, size: $emptySize)
-        chassisField(title: "Chassis number (optional)", number: $emptyChassis)
-        stopField(title: "Empty came from", name: originName, placeholder: "Where did you get the empty?") { pickingOrigin = true }
-        timeField("Left there", $pickedUpAt)
+    private var stepContent: some View {
+        switch step {
+        case .kind: kindStep
+        case .emptyBox:
+            StepPrompt(text: "Which empty did you drop?")
+            numberField($emptyNumber)
+        case .emptyLine: lineStep($emptyType)
+        case .emptySize: sizeStep($emptySize)
+        case .emptyChassis:
+            StepPrompt(text: "Was the empty on a chassis?")
+            chassisField($emptyChassis, optional: true)
+        case .swapStop:
+            StepPrompt(text: "Where was the swap?")
+            locationList(selected: swapId, excluding: originId) { location in
+                swapId = location.id
+                swapName = location.name
+            }
+        case .box:
+            StepPrompt(text: isSwap ? "Which load did you pick up?" : "Which container?")
+            numberField($containerNumber)
+            if isSwap, !containerNumber.isEmpty, Marking.normalize(containerNumber) == Marking.normalize(emptyNumber) {
+                Text("That is the empty you dropped.").font(.footnote).foregroundColor(Brand.danger)
+            }
+        case .line: lineStep($containerType)
+        case .size: sizeStep($equipmentType)
+        case .load:
+            StepPrompt(text: "Empty or loaded?")
+            OptionRow(symbol: "shippingbox", title: "Empty", selected: isLoaded == false) { isLoaded = false; advance() }
+            OptionRow(symbol: "shippingbox.fill", title: "Loaded", selected: isLoaded == true) { isLoaded = true; advance() }
+        case .seal:
+            StepPrompt(text: "What is the seal number?")
+            FieldBox {
+                TextField("Seal number", text: $sealNumber)
+                    .font(.system(.title3, design: .monospaced).weight(.semibold))
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+            }
+        case .chassis:
+            StepPrompt(text: isBareChassis ? "Which chassis?" : "Was it on a chassis?")
+            chassisField($chassisNumber, optional: !isBareChassis)
+        case .origin:
+            StepPrompt(text: originPrompt)
+            locationList(selected: originId, excluding: nil) { location in
+                originId = location.id
+                originName = location.name
+            }
+        case .destination:
+            StepPrompt(text: destinationPrompt)
+            locationList(selected: destinationId, excluding: isSwap ? swapId : originId) { location in
+                destinationId = location.id
+                destinationName = location.name
+            }
+        case .times: timesStep
+        case .details: detailsStep
+        case .review: reviewStep
+        }
+    }
 
-        SectionTitle(text: "Swap")
-        stopField(title: "Swap at", name: swapName, placeholder: "Which customer?") { pickingSwap = true }
-        timeField("Swapped", $swappedAt)
+    private var originPrompt: String {
+        switch kind {
+        case "SWAP": return "Where did you get the empty?"
+        case "BOBTAIL": return "Where did you leave from?"
+        default: return "Where did you pick it up?"
+        }
+    }
 
-        SectionTitle(text: "Load picked up")
-        containerFields(number: $containerNumber, line: $containerType, size: $equipmentType)
-        sealField
-        chassisField(title: "Chassis number (optional)", number: $chassisNumber)
-        stopField(title: "Load went to", name: destinationName, placeholder: "Where did the load go?") { pickingDestination = true }
-        timeField("Dropped off", $droppedOffAt)
+    private var destinationPrompt: String {
+        switch kind {
+        case "SWAP": return "Where did the load go?"
+        case "BOBTAIL": return "Where did you drive to?"
+        default: return "Where did you drop it off?"
+        }
     }
 
     @ViewBuilder
-    private func containerFields(number: Binding<String>, line: Binding<String?>, size: Binding<String?>) -> some View {
+    private var kindStep: some View {
+        StepPrompt(text: "What did you move?")
+        OptionRow(symbol: "shippingbox.fill", title: "Container", detail: "A box, on a chassis or not", selected: kind == "CONTAINER") { choose(kind: "CONTAINER") }
+        OptionRow(symbol: "box.truck.fill", title: "Bare chassis", detail: "A chassis with nothing on it", selected: kind == "BARE_CHASSIS") { choose(kind: "BARE_CHASSIS") }
+        OptionRow(symbol: "arrow.left.arrow.right", title: "Swap", detail: "Dropped an empty and took a load", selected: kind == "SWAP") { choose(kind: "SWAP") }
+        OptionRow(symbol: "box.truck", title: "Bobtail", detail: "The tractor alone", selected: kind == "BOBTAIL") { choose(kind: "BOBTAIL") }
+    }
+
+    @ViewBuilder
+    private func numberField(_ number: Binding<String>) -> some View {
         let check = Marking.checkContainer(number.wrappedValue)
-        FieldLabel(text: "Container number")
         MarkingField(
             placeholder: "MSCU4521894",
             text: Binding(get: { number.wrappedValue }, set: { number.wrappedValue = Marking.maskContainer($0) }),
@@ -209,103 +263,252 @@ struct ManualTripEntrySheet: View {
                 .font(.footnote)
                 .foregroundColor(Brand.muted)
         }
+    }
 
-        FieldLabel(text: "Line")
+    @ViewBuilder
+    private func lineStep(_ line: Binding<String?>) -> some View {
+        StepPrompt(text: "Whose container is it?")
         ForEach(EquipmentChoices.lines, id: \.value) { choice in
             OptionRow(symbol: "shippingbox.fill", title: choice.label, selected: line.wrappedValue == choice.value) {
                 line.wrappedValue = choice.value
+                advance()
             }
         }
+    }
 
-        FieldLabel(text: "Size")
+    @ViewBuilder
+    private func sizeStep(_ size: Binding<String?>) -> some View {
+        StepPrompt(text: "How long is it?")
         ForEach(EquipmentChoices.sizes, id: \.value) { choice in
             OptionRow(symbol: "ruler.fill", title: choice.label, selected: size.wrappedValue == choice.value) {
                 size.wrappedValue = choice.value
+                advance()
             }
         }
     }
 
     @ViewBuilder
-    private var loadChoice: some View {
-        FieldLabel(text: "Empty or loaded?")
-        SegmentChoice(options: [(false, "Empty"), (true, "Load")], selected: isLoaded) { isLoaded = $0 }
-        if isLoaded { sealField }
-    }
-
-    @ViewBuilder
-    private var sealField: some View {
-        FieldLabel(text: "Seal number")
-        FieldBox {
-            TextField("Seal number", text: $sealNumber)
-                .font(.system(.body, design: .monospaced))
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-        }
-    }
-
-    @ViewBuilder
-    private func chassisField(title: String, number: Binding<String>) -> some View {
+    private func chassisField(_ number: Binding<String>, optional: Bool) -> some View {
         let ok = Self.chassisOk(number.wrappedValue)
-        FieldLabel(text: title)
         MarkingField(
             placeholder: "AIMZ481345",
             text: Binding(get: { number.wrappedValue }, set: { number.wrappedValue = Marking.maskChassis($0) }),
             state: number.wrappedValue.isEmpty ? .idle : (ok ? .ok : .problem)
         )
-        if !ok {
-            Text("A chassis number is four letters then six digits.")
+        Text(ok ? (optional ? "Leave it blank if there was no chassis." : "Four letters then six digits.") : "A chassis number is four letters then six digits.")
+            .font(.footnote)
+            .foregroundColor(ok ? Brand.muted : Brand.danger)
+    }
+
+    @ViewBuilder
+    private func locationList(selected: String?, excluding: String?, choose: @escaping (LocationListItem) -> Void) -> some View {
+        SearchField(prompt: "Search locations", text: $locationSearch)
+        let options = filteredLocations(excluding: excluding)
+        if locationsLoading {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 100)
+        } else if options.isEmpty {
+            EmptyNote(
+                title: locationSearch.isEmpty ? "No locations yet" : "No locations match",
+                detail: "Pick a yard, terminal or customer. Your dispatcher adds new locations."
+            )
+        } else {
+            ForEach(options) { location in
+                OptionRow(
+                    symbol: Words.locationSymbol(location.type),
+                    title: location.name,
+                    detail: location.addressLine,
+                    selected: selected == location.id
+                ) {
+                    choose(location)
+                    advance()
+                }
+            }
+        }
+    }
+
+    private func filteredLocations(excluding: String?) -> [LocationListItem] {
+        let needle = locationSearch.trimmingCharacters(in: .whitespaces).lowercased()
+        return locations.filter { location in
+            guard location.id != excluding else { return false }
+            guard !needle.isEmpty else { return true }
+            return location.name.lowercased().contains(needle)
+                || (location.addressLine1 ?? "").lowercased().contains(needle)
+                || (location.city ?? "").lowercased().contains(needle)
+        }
+    }
+
+    @ViewBuilder
+    private var timesStep: some View {
+        StepPrompt(text: "When did it happen?")
+        switch kind {
+        case "SWAP":
+            timeField("Left with the empty", $pickedUpAt)
+            timeField("Swapped", $swappedAt)
+            timeField("Dropped the load", $droppedOffAt)
+        case "BOBTAIL":
+            timeField("Left", $pickedUpAt)
+            timeField("Arrived", $droppedOffAt)
+        default:
+            timeField("Picked up", $pickedUpAt)
+            timeField("Dropped off", $droppedOffAt)
+        }
+        if !timesInOrder {
+            Text(isSwap ? "Times should run: left with the empty, swap, load dropped." : "The end should be after the start.")
                 .font(.footnote)
                 .foregroundColor(Brand.danger)
         }
     }
 
-    @ViewBuilder
     private func timeField(_ title: String, _ date: Binding<Date>) -> some View {
-        FieldLabel(text: title)
-        FieldBox {
+        HStack {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .foregroundColor(Brand.navy)
+            Spacer(minLength: 8)
             DatePicker(title, selection: date, displayedComponents: [.date, .hourAndMinute])
                 .labelsHidden()
         }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 58)
+        .cardSurface()
     }
 
     @ViewBuilder
-    private func stopField(title: String, name: String?, placeholder: String, action: @escaping () -> Void) -> some View {
-        FieldLabel(text: title)
-        Button(action: action) {
-            HStack {
-                Text(name ?? placeholder)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(name == nil ? Brand.muted : Brand.navy)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundColor(Brand.muted.opacity(0.6))
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 50)
-            .background(Brand.paper)
-            .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous)
-                    .stroke(Brand.line, lineWidth: 1)
-            )
+    private var detailsStep: some View {
+        StepPrompt(text: "Anything else?")
+        if !isBobtail {
+            FieldLabel(text: "Customer (optional)")
+            FieldBox { TextField("Customer", text: $customer) }
         }
-        .buttonStyle(.plain)
+        FieldLabel(text: "Notes (optional)")
+        FieldBox {
+            TextField("What happened", text: $notes, axis: .vertical)
+                .lineLimit(3...6)
+        }
     }
 
-    /// Suggests the gap's two stops as the trip's origin and destination —
-    /// only when each is a real location, not just a name the trips showed —
-    /// and, for a bobtail, its times from when one trip ended to the next.
-    private func prefillFromGap() {
-        guard originId == nil, destinationId == nil else { return }
-        kind = startKind
-        guard let gap else { return }
-        if let id = gap.fromLocationId { originId = id; originName = gap.fromName }
-        if let id = gap.toLocationId { destinationId = id; destinationName = gap.toName }
-        if isBobtail, let endedAt = gap.endedAt, let resumedAt = gap.resumedAt, endedAt <= resumedAt {
-            pickedUpAt = endedAt
-            droppedOffAt = resumedAt
+    @ViewBuilder
+    private var reviewStep: some View {
+        StepPrompt(text: "Check it, then save.")
+        if isSwap {
+            SectionTitle(text: "Empty in")
+            TripCard(content: TripCard.Content(
+                containerNumber: emptyNumber,
+                chassisNumber: emptyChassis.isEmpty ? nil : emptyChassis,
+                equipmentType: emptySize,
+                containerType: emptyType,
+                originName: originName,
+                destinationName: swapName
+            ))
+            SectionTitle(text: "Load out")
+            TripCard(content: TripCard.Content(
+                containerNumber: containerNumber,
+                chassisNumber: chassisNumber.isEmpty ? nil : chassisNumber,
+                equipmentType: equipmentType,
+                containerType: containerType,
+                isLoaded: true,
+                sealNumber: sealNumber,
+                originName: swapName,
+                destinationName: destinationName
+            ))
+        } else {
+            TripCard(content: TripCard.Content(
+                isBareChassis: isBareChassis,
+                containerNumber: kind == "CONTAINER" ? containerNumber : nil,
+                chassisNumber: isBobtail || chassisNumber.isEmpty ? nil : chassisNumber,
+                equipmentType: kind == "CONTAINER" ? equipmentType : nil,
+                containerType: kind == "CONTAINER" ? containerType : nil,
+                isLoaded: kind == "CONTAINER" && isLoaded == true,
+                sealNumber: isLoaded == true ? sealNumber : nil,
+                originName: originName,
+                destinationName: destinationName,
+                isBobtail: isBobtail
+            ))
         }
+        Card {
+            reviewTime(isSwap ? "Left with the empty" : isBobtail ? "Left" : "Picked up", pickedUpAt)
+            if isSwap { reviewTime("Swapped", swappedAt) }
+            reviewTime(isSwap ? "Dropped the load" : isBobtail ? "Arrived" : "Dropped off", droppedOffAt)
+        }
+    }
+
+    private func reviewTime(_ label: String, _ date: Date) -> some View {
+        HStack {
+            Text(label).font(.subheadline).foregroundColor(Brand.muted)
+            Spacer()
+            Text(Format.dateTime(date)).font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
+        }
+    }
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if step == .review {
+            BottomBar {
+                Button(saving ? "Saving…" : (isSwap ? "Save Swap" : isBobtail ? "Save Bobtail" : "Save Trip")) {
+                    Task { await save() }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(saving)
+            }
+        } else if showsContinue {
+            BottomBar {
+                Button("Continue") { advance() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canContinue)
+            }
+        }
+    }
+
+    // MARK: Moving through
+
+    private func choose(kind newKind: String) {
+        kind = newKind
+        advance()
+    }
+
+    private func advance() {
+        errorMessage = nil
+        locationSearch = ""
+        let list = steps
+        guard let index = list.firstIndex(of: step), index + 1 < list.count else { return }
+        step = list[index + 1]
+    }
+
+    private func back() {
+        errorMessage = nil
+        locationSearch = ""
+        let list = steps
+        guard let index = list.firstIndex(of: step), index > 0 else { return }
+        step = list[index - 1]
+    }
+
+    /// Loads the locations once; from a gap, fills in the two stops (and for
+    /// a bobtail the time between the trips) and starts past what is known.
+    private func begin() async {
+        guard !started else { return }
+        started = true
+        kind = startKind
+        if let gap {
+            if let id = gap.fromLocationId { originId = id; originName = gap.fromName }
+            if let id = gap.toLocationId { destinationId = id; destinationName = gap.toName }
+            if isBobtail, let endedAt = gap.endedAt, let resumedAt = gap.resumedAt, endedAt <= resumedAt {
+                pickedUpAt = endedAt
+                droppedOffAt = resumedAt
+            }
+            if isBobtail && originId != nil && destinationId != nil {
+                step = .times
+            } else if let first = steps.dropFirst().first {
+                step = first
+            }
+        }
+        guard let api = model.api else { return }
+        do {
+            let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
+            locations = list.items.filter { !($0.isUncategorized ?? false) }
+        } catch {
+            errorMessage = model.handle(error)
+        }
+        locationsLoading = false
     }
 
     private struct ManualTripPayload: Encodable {
@@ -390,8 +593,8 @@ struct ManualTripEntrySheet: View {
             containerType: carriesBox ? containerType : nil,
             equipmentType: carriesBox ? equipmentType : nil,
             chassisNumber: isBobtail || trimmedChassis.isEmpty ? nil : trimmedChassis,
-            isLoaded: carriesBox && isLoaded,
-            sealNumber: (!carriesBox || !isLoaded || trimmedSeal.isEmpty) ? nil : trimmedSeal,
+            isLoaded: carriesBox && isLoaded == true,
+            sealNumber: (!carriesBox || isLoaded != true || trimmedSeal.isEmpty) ? nil : trimmedSeal,
             originLocationId: originId,
             destinationLocationId: destinationId,
             customer: isBobtail || trimmedCustomer.isEmpty ? nil : trimmedCustomer,
