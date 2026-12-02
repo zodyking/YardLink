@@ -519,3 +519,75 @@ export async function moveContainerToLocation(
     chassisNumber,
   })
 }
+
+/**
+ * Put a parked container back on its chassis when the two lost their link:
+ * one already at the box's location, or one typed in (created when new). The
+ * chassis comes to the box's location, and history gets a correction row.
+ */
+export async function linkChassisToContainer(
+  db: Database,
+  auth: AuthContext,
+  input: { eventId: string, containerId: string, chassisNumber: string, releaseHeldChassis?: boolean },
+): Promise<{ ok: true, replayed: boolean }> {
+  return db.transaction(async (tx) => {
+    if (await eventExists(tx, auth.companyId, input.eventId)) return { ok: true as const, replayed: true }
+
+    const [box] = await tx
+      .select()
+      .from(containers)
+      .where(and(eq(containers.id, input.containerId), eq(containers.companyId, auth.companyId), isNull(containers.deletedAt)))
+      .limit(1)
+      .for('update')
+    if (!box) throw createError({ statusCode: 404, statusMessage: 'Container not found.' })
+    if (!box.currentLocationId || containerHasDriverClaim(box)) {
+      throw createError({ statusCode: 409, statusMessage: 'This container is on a trip. Link its chassis once it is parked.' })
+    }
+    if (box.currentChassisId) {
+      throw createError({ statusCode: 409, statusMessage: 'This container is already on a chassis. Edit it to change the chassis.' })
+    }
+
+    const { unit } = await findOrCreateChassis(tx, auth, input.chassisNumber)
+    const [live] = await tx
+      .select({ id: trips.id })
+      .from(trips)
+      .where(and(
+        eq(trips.companyId, auth.companyId),
+        eq(trips.chassisId, unit.id),
+        inArray(trips.status, [...LIVE_ADD_TRIP_STATUSES]),
+      ))
+      .limit(1)
+    if (live) {
+      throw createError({ statusCode: 409, statusMessage: 'That chassis is on a live trip. Finish or cancel the movement first.' })
+    }
+
+    const now = new Date()
+    await parkChassisAtLocation(tx, auth, {
+      unit,
+      locationId: box.currentLocationId,
+      containerId: box.id,
+      now,
+      releaseHeld: Boolean(input.releaseHeldChassis),
+    })
+
+    await recordEvent(
+      tx,
+      {
+        id: input.eventId,
+        companyId: auth.companyId,
+        containerId: box.id,
+        eventType: 'CHASSIS_ATTACH',
+        occurredAt: now,
+        actorUserId: auth.userId,
+        actorDriverId: auth.driverId,
+        locationId: box.currentLocationId,
+        chassisId: unit.id,
+        source: auth.role === 'ADMIN' ? 'ADMIN_EDIT' : 'MANUAL',
+        payload: { correction: true },
+        notes: 'Chassis linked as a correction.',
+      },
+      { currentChassisId: unit.id },
+    )
+    return { ok: true as const, replayed: false }
+  })
+}

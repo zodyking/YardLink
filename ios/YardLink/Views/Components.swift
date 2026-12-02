@@ -358,6 +358,9 @@ struct FactGrid: View {
         let value: String?
         /// Opens that unit's page when tapped, instead of copying.
         var route: EquipmentRoute? = nil
+        /// Something missing that should be fixed: shown in amber, tapping
+        /// runs this.
+        var fix: (() -> Void)? = nil
         var id: String { label }
     }
 
@@ -369,7 +372,10 @@ struct FactGrid: View {
         if !shown.isEmpty {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 16) {
                 ForEach(shown) { fact in
-                    if let route = fact.route {
+                    if let fix = fact.fix {
+                        Button(action: fix) { warningCell(fact) }
+                            .buttonStyle(.plain)
+                    } else if let route = fact.route {
                         NavigationLink(value: route) { cell(fact, linked: true) }
                             .buttonStyle(.plain)
                     } else {
@@ -381,6 +387,21 @@ struct FactGrid: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface()
         }
+    }
+
+    private func warningCell(_ fact: Fact) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(fact.label.uppercased())
+                .font(.caption2.weight(.bold))
+                .tracking(0.6)
+                .foregroundColor(Brand.muted)
+            Label(fact.value ?? "", systemImage: "exclamationmark.triangle.fill")
+                .font(.body.weight(.semibold))
+                .foregroundColor(Brand.warn)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func cell(_ fact: Fact, linked: Bool) -> some View {

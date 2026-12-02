@@ -17,7 +17,7 @@ struct ContainerDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum ContainerSheet: String, Identifiable {
-        case edit, move, photos, shipcsx
+        case edit, move, photos, shipcsx, linkChassis
 
         var id: String { rawValue }
     }
@@ -75,6 +75,13 @@ struct ContainerDetailView: View {
                         ShipcsxCheckView(containerId: containerId) {
                             Task { await load() }
                         }
+                    case .linkChassis:
+                        LinkChassisView(
+                            containerId: containerId,
+                            containerNumber: detail.container.number,
+                            locationId: detail.currentLocation?.id,
+                            locationName: detail.currentLocation?.name
+                        ) { Task { await load() } }
                     }
                 }
             }
@@ -108,14 +115,22 @@ struct ContainerDetailView: View {
     private func facts(_ detail: ContainerDetail) -> some View {
         FactGrid(facts: [
             .init(label: "Location", value: detail.currentLocation?.name),
-            .init(
-                label: "Chassis",
-                value: detail.currentChassis?.number,
-                route: detail.currentChassis?.id.map { EquipmentRoute(kind: "CHASSIS", id: $0) }
-            ),
+            chassisFact(detail),
             .init(label: "Seal", value: detail.container.sealNumber),
             .init(label: "Driver", value: detail.currentDriver?.name),
         ])
+    }
+
+    /// The chassis it sits on; a parked box with none is flagged, since a
+    /// container is not left without one, with the way to link it.
+    private func chassisFact(_ detail: ContainerDetail) -> FactGrid.Fact {
+        if let chassis = detail.currentChassis {
+            return .init(label: "Chassis", value: chassis.number, route: chassis.id.map { EquipmentRoute(kind: "CHASSIS", id: $0) })
+        }
+        guard detail.currentLocation?.id != nil, detail.currentDriver == nil else {
+            return .init(label: "Chassis", value: nil)
+        }
+        return .init(label: "Chassis", value: "Link chassis", fix: { sheet = .linkChassis })
     }
 
     private var actions: some View {

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { Database, DbExecutor } from '../utils/db'
 import {
   chassis as chassisTable,
@@ -280,8 +280,15 @@ export async function startPickup(
         tripId: trip.id,
         locationId: input.originLocationId,
         gps: input.gps,
-        // Recorded so a cancellation can restore the exact prior pool state.
-        payload: { previousState, previousContainerStatus, outcome: claim.outcome, reference },
+        // Recorded so a cancellation can restore the exact prior pool state,
+        // the chassis the box was parked on included.
+        payload: {
+          previousState,
+          previousContainerStatus,
+          previousChassisId: claim.container.currentChassisId ?? null,
+          outcome: claim.outcome,
+          reference,
+        },
       },
       { activeMovementId: trip.id },
     )
@@ -714,7 +721,10 @@ export async function cancelPickup(
       return { trip: snapshot }
     }
 
-    const previous = await previousPickupState(tx, auth.companyId, trip.id)
+    const previous = await previousPickupState(tx, auth.companyId, trip.id, trip.containerId)
+    // The box goes back onto the chassis it was parked on when that is the
+    // chassis the trip took; a chassis the driver brought comes off.
+    const restoredChassisId = trip.chassisId && previous.chassisId === trip.chassisId ? trip.chassisId : null
 
     await recordEvent(tx, {
       id: input.eventId,
@@ -738,7 +748,7 @@ export async function cancelPickup(
           currentDriverId: null,
           currentLocationId: restoreLocationId,
           activeMovementId: null,
-          currentChassisId: null,
+          currentChassisId: restoredChassisId,
           containerStatus: previous.containerStatus,
         })
 
@@ -759,7 +769,18 @@ export async function cancelPickup(
         && pair?.chassisId === trip.chassisId
         && pair.containerId,
       )
-      if (giveBackToPair && pair?.containerId) {
+      if (restoredChassisId) {
+        await tx
+          .update(chassisTable)
+          .set({
+            currentContainerId: trip.containerId,
+            currentLocationId: restoreLocationId,
+            status: 'AVAILABLE',
+            updatedAt: now,
+          })
+          .where(and(eq(chassisTable.id, trip.chassisId), eq(chassisTable.companyId, auth.companyId)))
+      }
+      else if (giveBackToPair && pair?.containerId) {
         await tx
           .update(chassisTable)
           .set({
@@ -1843,9 +1864,10 @@ async function previousPickupState(
   tx: DbExecutor,
   companyId: string,
   tripId: string,
-): Promise<{ activePoolState: Container['activePoolState'], containerStatus: ContainerStatus }> {
+  containerId: string | null,
+): Promise<{ activePoolState: Container['activePoolState'], containerStatus: ContainerStatus, chassisId: string | null }> {
   const [event] = await tx
-    .select({ payload: containerEvents.payload })
+    .select({ payload: containerEvents.payload, occurredAt: containerEvents.occurredAt })
     .from(containerEvents)
     .where(and(
       eq(containerEvents.companyId, companyId),
@@ -1858,9 +1880,33 @@ async function previousPickupState(
   const previousStatus = event?.payload?.previousContainerStatus
   // Never hand a container back to a driver claim that is itself leftover.
   const held = previous === 'PICKUP_IN_PROGRESS' || previous === 'DRIVER_CUSTODY'
+
+  // The chassis the box was parked on. Pickups started before this was
+  // recorded fall back to the chassis its last drop-off left under it.
+  let chassisId: string | null = null
+  const recorded = event?.payload?.previousChassisId
+  if (event?.payload && 'previousChassisId' in event.payload) {
+    chassisId = typeof recorded === 'string' ? recorded : null
+  }
+  else if (containerId && event) {
+    const [drop] = await tx
+      .select({ chassisId: containerEvents.chassisId, payload: containerEvents.payload })
+      .from(containerEvents)
+      .where(and(
+        eq(containerEvents.companyId, companyId),
+        eq(containerEvents.containerId, containerId),
+        eq(containerEvents.eventType, 'DROPOFF_CONFIRMED'),
+        lt(containerEvents.occurredAt, event.occurredAt),
+      ))
+      .orderBy(desc(containerEvents.occurredAt))
+      .limit(1)
+    chassisId = drop?.payload?.retainChassis === false ? null : (drop?.chassisId ?? null)
+  }
+
   return {
     activePoolState: typeof previous === 'string' && !held ? (previous as Container['activePoolState']) : 'INACTIVE',
     containerStatus: typeof previousStatus === 'string' ? (previousStatus as ContainerStatus) : 'AVAILABLE',
+    chassisId,
   }
 }
 

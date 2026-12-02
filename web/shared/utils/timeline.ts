@@ -53,7 +53,10 @@ export function driverTimelineTitle(
     const stayed = Boolean(entry?.chassisNumber) && payload?.retainChassis !== false
     return stayed ? 'Container and chassis dropped off' : 'Dropped off'
   }
-  if (eventType === 'CHASSIS_ATTACH') return subject === 'chassis' ? 'Container placed on chassis' : 'Placed on chassis'
+  if (eventType === 'CHASSIS_ATTACH') {
+    if (payload?.correction === true) return subject === 'chassis' ? 'Container linked (correction)' : 'Chassis linked (correction)'
+    return subject === 'chassis' ? 'Container placed on chassis' : 'Placed on chassis'
+  }
   return subject === 'chassis' ? 'Container removed from chassis' : 'Removed from chassis'
 }
 
