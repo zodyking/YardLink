@@ -963,7 +963,6 @@ struct ShipcsxSnapshot: Decodable, Hashable {
 
     /// Everything the ShipCSX card said, as saved.
     struct Raw: Decodable, Hashable {
-        let asOf: String?
         let fields: [String: String]?
     }
 
@@ -1016,7 +1015,7 @@ struct ShipcsxSnapshot: Decodable, Hashable {
     /// The rest of what ShipCSX showed, in its own order, leaving out the
     /// status already shown as the headline and fields with nothing in them.
     var details: [(label: String, value: String)] {
-        let order = ["Waybill Date", "In-Gate Readiness", "Gate Window",
+        let order = ["In-Gate Readiness", "Gate Window",
                      "Out-Gate Readiness", "Last Free Day", "Storage", "Status", "Reason"]
         return order.compactMap { label in
             guard let value = field(label), value != statusLabel else { return nil }
@@ -1024,11 +1023,8 @@ struct ShipcsxSnapshot: Decodable, Hashable {
         }
     }
 
-    /// ShipCSX's own "as of" stamp, when it gave one.
-    var asOf: String? {
-        guard let text = rawPayload?.asOf?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
-        return text
-    }
+    /// The waybill date, shown with the terminal rather than on its own.
+    var waybillLabel: String? { field("Waybill Date") }
 
     private func field(_ label: String) -> String? {
         guard let value = rawPayload?.fields?[label]?.trimmingCharacters(in: .whitespaces),

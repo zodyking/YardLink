@@ -21,6 +21,12 @@ enum Format {
         return formatter
     }()
 
+    private static let shortDayTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("Mdjmma")
+        return formatter
+    }()
+
     private static let iso: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
@@ -31,6 +37,11 @@ enum Format {
     static func dateTime(_ date: Date?) -> String {
         guard let date else { return "—" }
         return dayTime.string(from: date)
+    }
+
+    /// "12/1, 4:45 PM".
+    static func shortDateTime(_ date: Date) -> String {
+        shortDayTime.string(from: date)
     }
 
     /// "11/28".
@@ -422,9 +433,17 @@ struct ActionTile: View {
 }
 
 /// The last ShipCSX check for a container: the status as a headline with its
-/// colour, terminal and load/empty as chips, then the rest of what CSX said.
+/// colour and when it was checked, terminal, load/empty and waybill as chips,
+/// anything else CSX said, and the next thing to do about it.
 struct ShipcsxCard: View {
     let snapshot: ShipcsxSnapshot?
+    /// Runs a fresh check.
+    let onRecheck: () -> Void
+
+    @Environment(\.openURL) private var openURL
+
+    /// Where reservations are made; the driver signs in there.
+    private static let shipcsxURL = URL(string: "https://next.shipcsx.com")!
 
     private var tint: Color { ShipcsxBadge.color(snapshot?.tone) }
 
@@ -437,8 +456,13 @@ struct ShipcsxCard: View {
         }
     }
 
+    /// A reservation is made on ShipCSX itself; everything else is a recheck.
+    private var needsReservation: Bool {
+        snapshot?.statusLabel.lowercased().contains("reservation") ?? false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.title2)
@@ -457,36 +481,20 @@ struct ShipcsxCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(16)
 
             if let snapshot {
                 if let error = snapshot.error {
                     Text(error)
                         .font(.footnote)
                         .foregroundColor(Brand.danger)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 14)
                 }
 
                 let chips = chips(snapshot)
                 if !chips.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(chips, id: \.text) { chip in
-                            Label(chip.text, systemImage: chip.symbol)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Brand.navy)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Brand.navy.opacity(0.06))
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                    FlowChips(chips: chips)
                 }
 
                 if !snapshot.details.isEmpty {
-                    Divider()
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 14) {
                         ForEach(snapshot.details, id: \.label) { item in
                             VStack(alignment: .leading, spacing: 3) {
@@ -502,27 +510,76 @@ struct ShipcsxCard: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    .padding(16)
                 }
             }
+
+            actions
         }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface()
+    }
+
+    /// The next step: add the reservation on ShipCSX, or check again.
+    @ViewBuilder
+    private var actions: some View {
+        if needsReservation {
+            HStack(spacing: 10) {
+                Button { openURL(Self.shipcsxURL) } label: {
+                    Label("Add Reservation", systemImage: "calendar.badge.plus")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button(action: onRecheck) {
+                    Label("Recheck", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+            }
+        } else {
+            Button(action: onRecheck) {
+                Label(snapshot == nil ? "Check CSX" : "Recheck", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+        }
     }
 
     private func chips(_ snapshot: ShipcsxSnapshot) -> [(symbol: String, text: String)] {
         var chips: [(symbol: String, text: String)] = []
         if let terminal = snapshot.terminalName, !terminal.isEmpty { chips.append(("mappin.and.ellipse", terminal)) }
         if let loadEmpty = snapshot.loadEmptyLabel { chips.append(("shippingbox.fill", loadEmpty)) }
+        if let waybill = snapshot.waybillLabel { chips.append(("doc.text.fill", "Waybill \(waybill)")) }
         return chips
     }
 
     private var subtitle: String {
-        guard let snapshot else { return "Tap Check CSX to look it up." }
-        var parts: [String] = []
-        if let checkedAt = snapshot.checkedAt { parts.append("Checked \(Format.dateTime(checkedAt))") }
-        if let asOf = snapshot.asOf { parts.append("CSX as of \(asOf)") }
-        return parts.joined(separator: " · ")
+        guard let snapshot else { return "Not looked up on ShipCSX yet." }
+        guard let checkedAt = snapshot.checkedAt else { return "" }
+        return "Checked \(Format.shortDateTime(checkedAt))"
+    }
+}
+
+/// Small rounded chips that wrap onto a second line when they run out of room.
+private struct FlowChips: View {
+    let chips: [(symbol: String, text: String)]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { chipViews }
+            VStack(alignment: .leading, spacing: 8) { chipViews }
+        }
+    }
+
+    private var chipViews: some View {
+        ForEach(chips, id: \.text) { chip in
+            Label(chip.text, systemImage: chip.symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Brand.navy)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Brand.navy.opacity(0.06))
+                .clipShape(Capsule())
+        }
     }
 }
 

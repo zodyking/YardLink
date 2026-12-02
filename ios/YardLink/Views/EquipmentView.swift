@@ -142,7 +142,7 @@ struct ContainerDetailView: View {
     @ViewBuilder
     private func shipcsx(_ detail: ContainerDetail) -> some View {
         SectionTitle(text: "ShipCSX")
-        ShipcsxCard(snapshot: detail.shipcsx)
+        ShipcsxCard(snapshot: detail.shipcsx) { sheet = .shipcsx }
     }
 
     @ViewBuilder
