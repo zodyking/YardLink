@@ -126,36 +126,6 @@ struct CorridorMapPin: Equatable {
     let kind: Kind
 }
 
-/// Street tiles from the Yard Link server (/api/map-tiles), which fetches
-/// and caches them; MapKit's own map is replaced, so the phone loads no
-/// tiles from anyone else. Same signed-in session as every other request.
-final class ServerTileOverlay: MKTileOverlay {
-    private let api: APIClient?
-
-    init(api: APIClient?) {
-        self.api = api
-        super.init(urlTemplate: nil)
-        canReplaceMapContent = true
-        minimumZ = 3
-        maximumZ = 19
-        tileSize = CGSize(width: 256, height: 256)
-    }
-
-    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
-        guard let api else {
-            result(nil, nil)
-            return
-        }
-        Task {
-            do {
-                result(try await api.data("/api/map-tiles/\(path.z)/\(path.x)/\(path.y)"), nil)
-            } catch {
-                result(nil, error)
-            }
-        }
-    }
-}
-
 private final class ColoredPolyline: MKPolyline {
     var strokeColor: UIColor = .systemBlue
     var lineWidth: CGFloat = 5
@@ -165,7 +135,7 @@ private final class CorridorPinAnnotation: MKPointAnnotation {
     var kind: CorridorMapPin.Kind = .origin
 }
 
-/// MapKit view (iOS 16 has no SwiftUI polylines) that draws corridor lines
+/// MapKit view (iOS 16 has no SwiftUI polylines) on Apple's base map that draws corridor lines
 /// with a white casing and Google-traffic colors, and drops pins. A long
 /// press reports the coordinate, for picking points on the map.
 struct CorridorMap: UIViewRepresentable {
@@ -182,19 +152,13 @@ struct CorridorMap: UIViewRepresentable {
         map.showsCompass = false
         map.isRotateEnabled = false
         map.isPitchEnabled = false
-        // Base map from the Yard Link server, not Apple.
-        map.addOverlay(ServerTileOverlay(api: SharedStore.serverURL.map { APIClient(baseURL: $0) }), level: .aboveLabels)
-        let credit = UILabel()
-        credit.text = "Tiles © Esri"
-        credit.font = .systemFont(ofSize: 9)
-        credit.textColor = UIColor(white: 0.25, alpha: 1)
-        credit.backgroundColor = UIColor(white: 1, alpha: 0.7)
-        credit.translatesAutoresizingMaskIntoConstraints = false
-        map.addSubview(credit)
-        NSLayoutConstraint.activate([
-            credit.trailingAnchor.constraint(equalTo: map.trailingAnchor, constant: -4),
-            credit.bottomAnchor.constraint(equalTo: map.bottomAnchor, constant: -4),
-        ])
+        // Apple's own base map: sharp on every screen. Only the picture of the
+        // map comes from Apple; routes, search and traffic come from the server.
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        config.pointOfInterestFilter = .excludingAll
+        config.showsTraffic = false
+        map.preferredConfiguration = config
+        map.showsScale = true
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
         press.minimumPressDuration = 0.45
         map.addGestureRecognizer(press)
@@ -278,7 +242,6 @@ struct CorridorMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let tiles = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: tiles) }
             guard let line = overlay as? ColoredPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
             renderer.strokeColor = line.strokeColor
@@ -305,6 +268,90 @@ struct CorridorMap: UIViewRepresentable {
             }
             return view
         }
+    }
+}
+
+/// A corridor map in a card, with a button that opens the same map full screen.
+/// In full screen, press-and-hold still sets stops, and the hint and summary
+/// float over the map so the route can be built there.
+struct ExpandableCorridorMap: View {
+    var lines: [CorridorMapLine]
+    var pins: [CorridorMapPin] = []
+    var height: CGFloat
+    var hint: String?
+    var summary: String?
+    var onLongPress: ((CLLocationCoordinate2D) -> Void)?
+
+    @State private var fullScreen = false
+
+    var body: some View {
+        CorridorMap(lines: lines, pins: pins, onLongPress: onLongPress)
+            .frame(height: height)
+            .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous).stroke(Brand.line))
+            .overlay(alignment: .topTrailing) {
+                MapFloatingButton(systemImage: "arrow.up.left.and.arrow.down.right", label: "Full screen map") {
+                    fullScreen = true
+                }
+                .padding(10)
+            }
+            .fullScreenCover(isPresented: $fullScreen) {
+                FullScreenCorridorMap(lines: lines, pins: pins, hint: hint, summary: summary, onLongPress: onLongPress)
+            }
+    }
+}
+
+private struct FullScreenCorridorMap: View {
+    @Environment(\.dismiss) private var dismiss
+    var lines: [CorridorMapLine]
+    var pins: [CorridorMapPin]
+    var hint: String?
+    var summary: String?
+    var onLongPress: ((CLLocationCoordinate2D) -> Void)?
+
+    var body: some View {
+        CorridorMap(lines: lines, pins: pins, onLongPress: onLongPress)
+            .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+                MapFloatingButton(systemImage: "xmark", label: "Close map") { dismiss() }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
+            .overlay(alignment: .bottom) {
+                if hint != nil || summary != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let summary {
+                            Text(summary).font(.headline).foregroundColor(Brand.navy)
+                        }
+                        if let hint {
+                            Text(hint).font(.subheadline).foregroundColor(Brand.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                }
+            }
+    }
+}
+
+private struct MapFloatingButton: View {
+    let systemImage: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Brand.navy)
+                .frame(width: 40, height: 40)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
+        }
+        .accessibilityLabel(label)
     }
 }
 
@@ -448,10 +495,7 @@ struct TrafficCorridorsListView: View {
 
     private func overviewMap(_ corridors: [TrafficCorridor]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            CorridorMap(lines: corridors.filter(\.enabled).map(mapLine(for:)))
-                .frame(height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous).stroke(Brand.line))
+            ExpandableCorridorMap(lines: corridors.filter(\.enabled).map(mapLine(for:)), height: 260)
             TrafficLegend()
         }
     }
@@ -593,13 +637,12 @@ struct TrafficCorridorDetailView: View {
                 if let detail {
                     let corridor = detail.corridor
                     VStack(alignment: .leading, spacing: 8) {
-                        CorridorMap(
+                        ExpandableCorridorMap(
                             lines: [mapLine(for: corridor)],
-                            pins: mapPins(origin: corridor.origin, destination: corridor.destination, via: corridor.via)
+                            pins: mapPins(origin: corridor.origin, destination: corridor.destination, via: corridor.via),
+                            height: 340,
+                            summary: corridor.name
                         )
-                        .frame(height: 280)
-                        .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous).stroke(Brand.line))
                         TrafficLegend()
                     }
 
@@ -1064,14 +1107,14 @@ struct NewCorridorView: View {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        CorridorMap(
+                        ExpandableCorridorMap(
                             lines: preview.map { [CorridorMapLine(id: "preview", points: $0.geometry, segments: [], plainLevel: nil)] } ?? [],
                             pins: mapPins(origin: origin, destination: destination, via: via),
+                            height: 380,
+                            hint: "Press and hold on the map to set \(slotName(editing ?? nextEmptySlot)).",
+                            summary: previewSummary,
                             onLongPress: { coordinate in dropPin(coordinate) }
                         )
-                        .frame(height: 260)
-                        .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous).stroke(Brand.line))
                         Text("Press and hold on the map to set \(slotName(editing ?? nextEmptySlot)).")
                             .font(.caption).foregroundColor(Brand.muted)
                     }
@@ -1161,6 +1204,13 @@ struct NewCorridorView: View {
         }
     }
 
+    /// One line for the full-screen map: the route so far.
+    private var previewSummary: String? {
+        if previewing { return "Finding the truck route…" }
+        guard let preview else { return nil }
+        return "\(TrafficStyle.miles(preview.lengthMeters)) · \(TrafficStyle.duration(preview.durationSeconds)) with no traffic"
+    }
+
     @ViewBuilder
     private var routeSummary: some View {
         if previewing {
@@ -1211,6 +1261,13 @@ struct NewCorridorView: View {
                         : "Needs a Google Maps key in Settings on the web.",
                     enabled: googleReady
                 )
+            }
+            if sensorCoverage != nil, !sensorsOffered, !googleReady, sensorsAllowed {
+                Label(
+                    "This route can't be watched yet: no NYC DOT sensors lie along it, and Google needs a Maps key. Sensors cover NYC expressways and bridges; a dispatcher can add a Google key in Settings on the web for any road.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption).foregroundColor(Brand.warn)
             }
             if !sensorsAllowed && !googleReady {
                 Text("Your company uses Google for corridor traffic, but no Google Maps key is saved yet. A dispatcher can add it in Settings on the web.")

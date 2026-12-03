@@ -28,6 +28,9 @@ export interface SensorMatch {
   linkMeters: number
 }
 
+/** A link only partly along the route still counts if this much of the route runs on it. */
+const PARTIAL_MIN_METERS = 400
+
 /** Engine link IDs are limited to these characters. */
 const LINK_ID_RE = /^[A-Za-z0-9_.:-]{1,80}$/
 
@@ -61,7 +64,8 @@ function densify(points: Projected[], step = 100): Projected[] {
 
 /**
  * Sensor links that follow the route: at least 80% of the link within
- * `toleranceMeters` of the line, running the same way (which rules out the
+ * `toleranceMeters` of the line (or, for a link longer than the route, at
+ * least 400 m of the route on it), running the same way (which rules out the
  * other carriageway of a divided highway), covering at least 100 m. Where
  * links overlap each other, the longer one is kept.
  */
@@ -120,7 +124,12 @@ export function matchSensorsToRoute(route: LatLon[], sensors: SensorShape[], tol
         alongs.push(bestAlong)
       }
     }
-    if (near / samples.length < 0.8 || alongs.length < 2) continue
+    // Either most of the link follows the route, or the route runs along a
+    // good stretch of a longer link (a short corridor inside a long sensor
+    // link, such as one bridge span of a link that runs on past it).
+    if (alongs.length < 2) continue
+    const nearSpan = Math.max(...alongs) - Math.min(...alongs)
+    if (near / samples.length < 0.8 && nearSpan < PARTIAL_MIN_METERS) continue
 
     // Same direction as the route: positions along it mostly increase.
     let forward = 0
