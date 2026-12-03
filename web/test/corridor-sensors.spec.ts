@@ -19,6 +19,18 @@ describe('matchSensorsToRoute', () => {
     expect(matches.map(m => m.linkId)).toEqual(['1'])
   })
 
+  it('matches a short corridor that runs inside a longer link', () => {
+    // A 1.7 km corridor (one bridge span, say) on an 8.4 km link that runs past both ends.
+    const short: LatLon[] = Array.from({ length: 21 }, (_, i) => [40.70, -74.06 + i * 0.001])
+    const found = matchSensorsToRoute(short, [
+      { id: 'long', name: 'long link', geometry: [[40.7001, -74.10], [40.7001, -74.00]] },
+      { id: 'back', name: 'other way', geometry: [[40.7001, -74.00], [40.7001, -74.10]] },
+      { id: 'cross', name: 'crossing road', geometry: [[40.68, -74.05], [40.72, -74.05]] },
+    ])
+    expect(found.map(m => m.linkId)).toEqual(['long'])
+    expect(found[0]!.overlapMeters).toBeGreaterThan(1600)
+  })
+
   it('measures coverage of the route', () => {
     expect(sensorCoverage(matches, routeMeters)).toBeCloseTo(0.2, 1)
   })
