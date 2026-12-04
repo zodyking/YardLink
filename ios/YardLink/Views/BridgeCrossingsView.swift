@@ -110,6 +110,15 @@ struct BridgeCrossingsListView: View {
         }
     }
 
+    /// Green when traffic moves at its usual pace or better, amber a little
+    /// under it, red when well under.
+    fileprivate static func speedColor(_ lane: BridgeCrossingLane) -> Color {
+        guard let speed = lane.speedMph, let typical = lane.typicalSpeedMph, typical > 0 else { return Brand.muted }
+        let ratio = Double(speed) / Double(typical)
+        if ratio >= 0.85 { return Brand.ok }
+        return ratio >= 0.5 ? Brand.warn : Brand.danger
+    }
+
     private func laneRow(_ lane: BridgeCrossingLane) -> some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 2)
@@ -130,6 +139,12 @@ struct BridgeCrossingsListView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text("\(lane.travelTimeMinutes)").font(.title3.weight(.bold)).foregroundColor(Brand.navy)
                     Text("min").font(.caption).foregroundColor(Brand.muted)
+                    if let speed = lane.speedMph {
+                        Text("·").font(.caption).foregroundColor(Brand.muted).padding(.horizontal, 3)
+                        Circle().fill(Self.speedColor(lane)).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                        Text("\(speed)").font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
+                        Text("mph").font(.caption).foregroundColor(Brand.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -322,6 +337,32 @@ struct BridgeCrossingDetailView: View {
                     }
                 }
                 .padding(.vertical, 4)
+
+                if let speed = lane.speedMph {
+                    Divider()
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 6) {
+                                Circle().fill(BridgeCrossingsListView.speedColor(lane)).frame(width: 10, height: 10)
+                                Text("\(speed)").font(.title2.weight(.bold)).foregroundColor(Brand.navy)
+                                Text("mph").font(.caption).foregroundColor(Brand.muted)
+                            }
+                            Text("Current speed").font(.caption).foregroundColor(Brand.muted)
+                        }
+                        if let typical = lane.typicalSpeedMph {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("\(typical) mph").font(.subheadline.weight(.semibold)).foregroundColor(Brand.muted)
+                                Text("Typically").font(.caption).foregroundColor(Brand.muted)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if let status = lane.statusText {
+                            Text(status.capitalized)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(Brand.navy)
+                        }
+                    }
+                }
             }
         }
     }

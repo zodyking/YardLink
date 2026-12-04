@@ -973,6 +973,11 @@ export const bridgeCrossingSnapshots = pgTable('bridge_crossing_snapshots', {
   /** The feed's own typical/historical baseline for this lane, if it sent one. */
   typicalTimeMinutes: integer('typical_time_minutes'),
   isClosed: boolean('is_closed').notNull().default(false),
+  /** Current and typical speed along the lane, mph. Null on readings from before speeds were kept. */
+  speedMph: integer('speed_mph'),
+  typicalSpeedMph: integer('typical_speed_mph'),
+  /** The feed's own label, e.g. "LIGHT TRAFFIC". */
+  statusText: text('status_text'),
   /** The feed gives a clock time only (no date), kept as-is for display. */
   sourceTimestamp: text('source_timestamp'),
   recordedAt: utc('recorded_at').notNull().defaultNow(),

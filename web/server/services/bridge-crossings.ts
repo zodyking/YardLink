@@ -15,6 +15,9 @@ export interface BridgeCrossingLaneView {
   direction: BridgeCrossingDirection
   travelTimeMinutes: number
   typicalTimeMinutes: number | null
+  speedMph: number | null
+  typicalSpeedMph: number | null
+  statusText: string | null
   isClosed: boolean
   trend: BridgeCrossingTrend
   sourceTimestamp: string | null
@@ -69,6 +72,9 @@ export async function listBridgeCrossingLanes(db: Database): Promise<BridgeCross
         direction: latest.direction,
         travelTimeMinutes: latest.travelTimeMinutes,
         typicalTimeMinutes: latest.typicalTimeMinutes,
+        speedMph: latest.speedMph,
+        typicalSpeedMph: latest.typicalSpeedMph,
+        statusText: latest.statusText,
         isClosed: latest.isClosed,
         trend: classifyBridgeCrossingTrend(latest.travelTimeMinutes, previous),
         sourceTimestamp: latest.sourceTimestamp,
@@ -97,6 +103,9 @@ export interface BridgeCrossingHistoryPoint {
   crossingName: string
   travelTimeMinutes: number
   typicalTimeMinutes: number | null
+  speedMph: number | null
+  typicalSpeedMph: number | null
+  statusText: string | null
   isClosed: boolean
   recordedAt: Date
 }
@@ -114,6 +123,9 @@ export async function bridgeCrossingLaneHistory(
       crossingName: bridgeCrossingSnapshots.crossingName,
       travelTimeMinutes: bridgeCrossingSnapshots.travelTimeMinutes,
       typicalTimeMinutes: bridgeCrossingSnapshots.typicalTimeMinutes,
+      speedMph: bridgeCrossingSnapshots.speedMph,
+      typicalSpeedMph: bridgeCrossingSnapshots.typicalSpeedMph,
+      statusText: bridgeCrossingSnapshots.statusText,
       isClosed: bridgeCrossingSnapshots.isClosed,
       recordedAt: bridgeCrossingSnapshots.recordedAt,
     })
@@ -148,6 +160,9 @@ export function summarizeBridgeCrossingHistory(
     direction,
     travelTimeMinutes: latest.travelTimeMinutes,
     typicalTimeMinutes: latest.typicalTimeMinutes,
+    speedMph: latest.speedMph,
+    typicalSpeedMph: latest.typicalSpeedMph,
+    statusText: latest.statusText,
     isClosed: latest.isClosed,
     trend: classifyBridgeCrossingTrend(latest.travelTimeMinutes, previous),
     recordedAt: latest.recordedAt,

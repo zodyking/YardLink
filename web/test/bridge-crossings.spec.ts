@@ -31,3 +31,20 @@ describe('parseBridgeCrossingFeed', () => {
     expect(lanes.map(lane => lane.travelTimeMinutes)).toEqual([6])
   })
 })
+
+describe('parseBridgeCrossingFeed speeds', () => {
+  it('reads speed, typical speed and the feed label', () => {
+    const [lane] = parseBridgeCrossingFeed([{
+      ...entry(5, 'George Washington Bridge', 'ToNY', 29, 'Upper'),
+      routeSpeed: 11,
+      routeSpeedHist: 8,
+      infomationalText: 'LIGHT TRAFFIC',
+    }])
+    expect(lane).toMatchObject({ speedMph: 11, typicalSpeedMph: 8, statusText: 'LIGHT TRAFFIC' })
+  })
+
+  it('leaves speed empty when the feed sends none', () => {
+    const [lane] = parseBridgeCrossingFeed([entry(4, 'Goethals Bridge', 'ToNY', 2)])
+    expect(lane).toMatchObject({ speedMph: null, typicalSpeedMph: null, statusText: null })
+  })
+})

@@ -44,6 +44,9 @@ export function runBridgeCrossingPoll(db: Database): Promise<{ lanes: number }> 
         direction: lane.direction,
         travelTimeMinutes: lane.travelTimeMinutes,
         typicalTimeMinutes: lane.typicalTimeMinutes,
+        speedMph: lane.speedMph,
+        typicalSpeedMph: lane.typicalSpeedMph,
+        statusText: lane.statusText,
         isClosed: lane.isClosed,
         sourceTimestamp: lane.sourceTimestamp,
       })))

@@ -26,7 +26,7 @@ export type BridgeCrossingDirection = (typeof BRIDGE_CROSSING_DIRECTIONS)[number
 
 export type BridgeCrossingTrend = 'IMPROVING' | 'WORSENING' | 'STEADY'
 
-/** One row of the raw feed array. Extra fields (speed, colors, route ids) exist but are unused. */
+/** One row of the raw feed array. Colors and route ids also exist but are unused. */
 export interface BridgeCrossingRawEntry {
   facilityId?: unknown
   facilityModifier?: unknown
@@ -35,6 +35,9 @@ export interface BridgeCrossingRawEntry {
   isCrossingClosed?: unknown
   routeTravelTime?: unknown
   routeTravelTimeHist?: unknown
+  routeSpeed?: unknown
+  routeSpeedHist?: unknown
+  infomationalText?: unknown
   timeStamp?: unknown
 }
 
@@ -45,6 +48,9 @@ export interface BridgeCrossingLane {
   direction: BridgeCrossingDirection
   travelTimeMinutes: number
   typicalTimeMinutes: number | null
+  speedMph: number | null
+  typicalSpeedMph: number | null
+  statusText: string | null
   isClosed: boolean
   sourceTimestamp: string | null
 }
@@ -78,12 +84,18 @@ export function parseBridgeCrossingFeed(raw: unknown): BridgeCrossingLane[] {
     if (TUNNEL_NAME_RE.test(crossingName)) continue
 
     const typical = Number(entry.routeTravelTimeHist)
+    const speed = entry.routeSpeed == null ? NaN : Number(entry.routeSpeed)
+    const typicalSpeed = entry.routeSpeedHist == null ? NaN : Number(entry.routeSpeedHist)
+    const statusText = String(entry.infomationalText ?? '').trim()
     lanes.push({
       facilityId,
       crossingName,
       direction,
       travelTimeMinutes,
       typicalTimeMinutes: Number.isFinite(typical) ? typical : null,
+      speedMph: Number.isFinite(speed) ? Math.round(speed) : null,
+      typicalSpeedMph: Number.isFinite(typicalSpeed) ? Math.round(typicalSpeed) : null,
+      statusText: statusText || null,
       isClosed: Boolean(entry.isCrossingClosed),
       sourceTimestamp: entry.timeStamp == null ? null : String(entry.timeStamp),
     })

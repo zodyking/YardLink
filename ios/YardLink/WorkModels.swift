@@ -1140,6 +1140,11 @@ struct BridgeCrossingLane: Decodable, Identifiable, Hashable {
     let direction: BridgeCrossingDirection
     let travelTimeMinutes: Int
     let typicalTimeMinutes: Int?
+    /// Miles per hour along the lane now and typically; absent on older readings.
+    let speedMph: Int?
+    let typicalSpeedMph: Int?
+    /// The Port Authority's own label, e.g. "LIGHT TRAFFIC".
+    let statusText: String?
     let isClosed: Bool
     let trend: BridgeCrossingTrend
     let sourceTimestamp: String?
