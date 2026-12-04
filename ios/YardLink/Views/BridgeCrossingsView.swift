@@ -279,15 +279,16 @@ struct BridgeCrossingDetailView: View {
     }
 
     private func directionSection(_ detail: BridgeCrossingDetail) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Card {
             header(detail.lane)
+            Divider()
             if detail.history.count > 1 {
                 graph(detail.history)
             } else {
-                EmptyNote(
-                    title: "Not enough history yet",
-                    detail: "Check back in a bit — the graph fills in as readings come in."
-                )
+                Text("The graph fills in as readings come in.")
+                    .font(.footnote)
+                    .foregroundColor(Brand.muted)
+                    .padding(.vertical, 8)
             }
         }
     }
@@ -301,106 +302,133 @@ struct BridgeCrossingDetailView: View {
     }
 
     private func header(_ lane: BridgeCrossingLane) -> some View {
-        Card {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 CrossingIcon()
                 Text(lane.direction == .towardNY ? "Toward New York" : "Toward New Jersey")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Brand.muted)
+                    .foregroundColor(Brand.navy)
                 Spacer(minLength: 0)
                 TrendBadge(trend: lane.trend)
             }
 
             if lane.isClosed {
                 Text("Closed")
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundColor(Brand.danger)
-                    .padding(.vertical, 4)
             } else {
-                HStack(alignment: .lastTextBaseline, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(lane.travelTimeMinutes)")
-                                .font(.system(size: 48, weight: .bold))
-                                .foregroundColor(Brand.navy)
-                            Text("min").font(.title3).foregroundColor(Brand.muted)
-                        }
-                        Text("Right now").font(.caption).foregroundColor(Brand.muted)
-                    }
-
-                    if let typical = lane.typicalTimeMinutes {
-                        Rectangle().fill(Brand.line).frame(width: 1, height: 40)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(typical)").font(.title2.weight(.semibold)).foregroundColor(Brand.muted)
-                            Text("Typically").font(.caption).foregroundColor(Brand.muted)
-                        }
+                HStack(alignment: .top, spacing: 0) {
+                    stat(
+                        value: "\(lane.travelTimeMinutes)", unit: "min", label: "Crossing",
+                        typical: lane.typicalTimeMinutes.map { "\($0) typical" }
+                    )
+                    if let speed = lane.speedMph {
+                        stat(
+                            value: "\(speed)", unit: "mph", label: "Speed",
+                            typical: lane.typicalSpeedMph.map { "\($0) typical" },
+                            dot: BridgeCrossingsListView.speedColor(lane)
+                        )
                     }
                 }
-                .padding(.vertical, 4)
-
-                if let speed = lane.speedMph {
-                    Divider()
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 6) {
-                                Circle().fill(BridgeCrossingsListView.speedColor(lane)).frame(width: 10, height: 10)
-                                Text("\(speed)").font(.title2.weight(.bold)).foregroundColor(Brand.navy)
-                                Text("mph").font(.caption).foregroundColor(Brand.muted)
-                            }
-                            Text("Current speed").font(.caption).foregroundColor(Brand.muted)
-                        }
-                        if let typical = lane.typicalSpeedMph {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("\(typical) mph").font(.subheadline.weight(.semibold)).foregroundColor(Brand.muted)
-                                Text("Typically").font(.caption).foregroundColor(Brand.muted)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if let status = lane.statusText {
-                            Text(status.capitalized)
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(Brand.navy)
-                        }
-                    }
+                if let status = lane.statusText {
+                    Text(status.capitalized)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Brand.muted)
                 }
             }
         }
     }
 
+    private func stat(value: String, unit: String, label: String, typical: String?, dot: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let dot { Circle().fill(dot).frame(width: 9, height: 9) }
+                Text(value).font(.system(size: 34, weight: .bold)).foregroundColor(Brand.navy)
+                Text(unit).font(.subheadline).foregroundColor(Brand.muted)
+            }
+            Text(label).font(.caption.weight(.semibold)).foregroundColor(Brand.muted)
+            if let typical { Text(typical).font(.caption2).foregroundColor(Brand.muted) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Readings arrive about every minute and jitter; the graph averages them
+    /// into 15-minute steps so it reads as a trend, not a smear.
+    private struct Bucket: Identifiable {
+        let start: Date
+        let minutes: Double
+        let mph: Double?
+        var id: Date { start }
+    }
+
+    private func buckets(_ history: [BridgeCrossingHistoryPoint]) -> [Bucket] {
+        let width: TimeInterval = 15 * 60
+        let groups = Dictionary(grouping: history) { floor($0.recordedAt.timeIntervalSince1970 / width) }
+        return groups.keys.sorted().map { key in
+            let points = groups[key] ?? []
+            let speeds = points.compactMap { $0.speedMph }
+            return Bucket(
+                start: Date(timeIntervalSince1970: (key + 0.5) * width),
+                minutes: Double(points.map(\.travelTimeMinutes).reduce(0, +)) / Double(points.count),
+                mph: speeds.isEmpty ? nil : Double(speeds.reduce(0, +)) / Double(speeds.count)
+            )
+        }
+    }
+
     private func graph(_ history: [BridgeCrossingHistoryPoint]) -> some View {
-        let hasTypical = history.contains { $0.typicalTimeMinutes != nil }
-        return Card {
-            HStack {
+        let data = buckets(history)
+        let hasSpeed = data.contains { $0.mph != nil }
+        // One plot, two scales: speed is drawn on the minutes axis scaled to
+        // fit, and the right-hand labels convert back to mph.
+        let maxMinutes = max(data.map(\.minutes).max() ?? 1, 4)
+        let maxMph = max(data.compactMap(\.mph).max() ?? 1, 1)
+        let top = (maxMinutes * 1.15).rounded(.up)
+        let scale = top / (maxMph * 1.15)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
                 Text("Past 24 hours").font(.footnote.weight(.semibold)).foregroundColor(Brand.muted)
                 Spacer(minLength: 8)
-                legendDot(color: Brand.linkBlue, label: "This crossing")
-                if hasTypical {
-                    legendDot(color: Brand.muted, label: "Typical")
-                }
+                legendDot(color: Brand.linkBlue, label: "Minutes")
+                if hasSpeed { legendDot(color: Brand.warn, label: "Speed (mph)") }
             }
-            Chart(history) { point in
-                AreaMark(x: .value("Time", point.recordedAt), y: .value("Minutes", point.travelTimeMinutes))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [Brand.linkBlue.opacity(0.22), Brand.linkBlue.opacity(0)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .interpolationMethod(.monotone)
-                LineMark(x: .value("Time", point.recordedAt), y: .value("Minutes", point.travelTimeMinutes))
-                    .foregroundStyle(Brand.linkBlue)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
-                    .interpolationMethod(.monotone)
-                if let typical = point.typicalTimeMinutes {
-                    LineMark(x: .value("Time", point.recordedAt), y: .value("Typical", typical))
-                        .foregroundStyle(Brand.muted.opacity(0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                        .interpolationMethod(.monotone)
+            Chart {
+                ForEach(data) { point in
+                    LineMark(x: .value("Time", point.start), y: .value("Minutes", point.minutes), series: .value("Series", "Minutes"))
+                        .foregroundStyle(Brand.linkBlue)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .interpolationMethod(.catmullRom)
+                    if let mph = point.mph {
+                        LineMark(x: .value("Time", point.start), y: .value("Minutes", mph * scale), series: .value("Series", "Speed"))
+                            .foregroundStyle(Brand.warn)
+                            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .interpolationMethod(.catmullRom)
+                    }
                 }
             }
             .chartLegend(.hidden)
-            .frame(height: 190)
+            .chartYScale(domain: 0...top)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                    AxisValueLabel(format: .dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let v = value.as(Double.self) { Text("\(Int(v.rounded()))").foregroundColor(Brand.linkBlue) }
+                    }
+                }
+                if hasSpeed {
+                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) { Text("\(Int((v / scale).rounded()))").foregroundColor(Brand.warn) }
+                        }
+                    }
+                }
+            }
+            .frame(height: 170)
         }
     }
 

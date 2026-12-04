@@ -1165,6 +1165,7 @@ struct BridgeCrossingLaneList: Decodable {
 struct BridgeCrossingHistoryPoint: Decodable, Identifiable, Hashable {
     let travelTimeMinutes: Int
     let typicalTimeMinutes: Int?
+    let speedMph: Int?
     let isClosed: Bool
     let recordedAt: Date
 
