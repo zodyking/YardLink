@@ -294,8 +294,13 @@ export async function corridorDetail(db: Database, corridor: TrafficCorridor, vi
    ------------------------------------------------------------ */
 
 /** Valhalla truck route for these places. Free; used for previews, new corridors and rebuilds. */
-export async function buildTruckRoute(config: RoutingConfig, places: CorridorPlace[]) {
-  return useValhalla(config.valhallaUrl).truckRoute(places, config.truckProfile)
+export async function buildTruckRoute(config: RoutingConfig, places: CorridorPlace[], options: { direct?: boolean } = {}) {
+  return useValhalla(config.valhallaUrl).truckRoute(places, config.truckProfile, options)
+}
+
+/** A corridor watches the road between its stops, so it is always built direct. */
+export function buildCorridorRoute(config: RoutingConfig, places: CorridorPlace[]) {
+  return buildTruckRoute(config, places, { direct: true })
 }
 
 function placesOf(corridor: Pick<TrafficCorridor, 'origin' | 'via' | 'destination'>): CorridorPlace[] {
@@ -335,7 +340,7 @@ async function ensureCurrentRoute(db: Database, corridor: TrafficCorridor, confi
   const profileKey = truckProfileKey(config.truckProfile)
   if (corridor.geometry.length >= 2 && corridor.routeProfileKey === profileKey) return corridor
 
-  const route = await buildTruckRoute(config, placesOf(corridor))
+  const route = await buildCorridorRoute(config, placesOf(corridor))
   const patch: Partial<typeof trafficCorridors.$inferInsert> = {
     geometry: route.geometry,
     lengthMeters: route.lengthMeters,

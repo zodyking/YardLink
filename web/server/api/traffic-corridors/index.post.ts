@@ -2,7 +2,7 @@ import { count, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { CORRIDOR_MAX_PER_COMPANY, allowedCorridorSources, truckProfileKey } from '#shared/utils/traffic-corridors'
 import { trafficCorridors } from '../../database/schema'
-import { buildTruckRoute, checkCorridor, corridorDetail, engineCorridorBody, loadCorridor, matchRouteSensors, syncSensorCorridors } from '../../services/traffic-corridors'
+import { buildCorridorRoute, checkCorridor, corridorDetail, engineCorridorBody, loadCorridor, matchRouteSensors, syncSensorCorridors } from '../../services/traffic-corridors'
 import { TrafficEngineError, useTrafficEngine } from '../../services/traffic-engine'
 import { ValhallaError } from '../../services/valhalla'
 import { corridorSourceSchema, requireCorridorAccess, routeSchema } from '../../utils/corridor-access'
@@ -43,7 +43,7 @@ export default defineEventHandler(async (event) => {
 
   let route
   try {
-    route = await buildTruckRoute(config, [body.origin, ...body.via, body.destination])
+    route = await buildCorridorRoute(config, [body.origin, ...body.via, body.destination])
   }
   catch (error) {
     if (error instanceof ValhallaError) throw createError({ statusCode: error.status >= 500 ? 503 : 422, statusMessage: error.message })

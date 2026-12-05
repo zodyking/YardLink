@@ -1,4 +1,4 @@
-import { buildTruckRoute, matchRouteSensors } from '../../services/traffic-corridors'
+import { buildCorridorRoute, matchRouteSensors } from '../../services/traffic-corridors'
 import { ValhallaError } from '../../services/valhalla'
 import { requireCorridorAccess, routeSchema } from '../../utils/corridor-access'
 
@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
   const { config } = await requireCorridorAccess(event)
   const body = await readValidatedJson(event, routeSchema)
   try {
-    const route = await buildTruckRoute(config, [body.origin, ...body.via, body.destination])
+    const route = await buildCorridorRoute(config, [body.origin, ...body.via, body.destination])
     // How much of it NYC DOT sensors cover, so the free source can be offered.
     // Null when the traffic engine isn't running or hasn't read sensors yet.
     let sensorCoverage: number | null = null

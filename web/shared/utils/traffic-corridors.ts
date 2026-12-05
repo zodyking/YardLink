@@ -177,9 +177,13 @@ export function valhallaTruckCosting(profile: TruckProfile): Record<string, numb
   }
 }
 
-/** Short fingerprint of a profile: a corridor built with a different one is rebuilt (by Valhalla, for free) on its next check. */
+/**
+ * Short fingerprint of a profile: a corridor built with a different one is
+ * rebuilt (by Valhalla, for free) on its next check. `direct` marks routes
+ * built distance-only, so corridors saved before that are rebuilt once.
+ */
 export function truckProfileKey(profile: TruckProfile): string {
-  return JSON.stringify(valhallaTruckCosting(profile))
+  return JSON.stringify({ ...valhallaTruckCosting(profile), direct: true })
 }
 
 /* ------------------------------------------------------------
