@@ -44,10 +44,10 @@ export function useValhalla(baseUrl: string) {
 
   /**
    * One truck route through origin, any via points, and destination. With
-   * `direct`, Valhalla judges routes by distance alone, so a corridor follows
-   * the road between its stops instead of a longer detour onto a road its
-   * truck-route and highway preferences like better. The truck's size and
-   * weight limits still apply either way.
+   * `direct`, the route is the plain shortest drivable path between the
+   * stops, with no truck limits or route preferences: a corridor watches the
+   * traffic on the road between its stops, so it must follow that road, not
+   * a detour built around the truck's size or a preferred route.
    */
   async function truckRoute(places: CorridorPlace[], profile: TruckProfile, options: { direct?: boolean } = {}): Promise<TruckRoute> {
     const body = {
@@ -56,8 +56,9 @@ export function useValhalla(baseUrl: string) {
         lon: place.longitude,
         type: i === 0 || i === places.length - 1 ? 'break' : 'through',
       })),
-      costing: 'truck',
-      costing_options: { truck: { ...valhallaTruckCosting(profile), ...(options.direct ? { shortest: true } : {}) } },
+      ...(options.direct
+        ? { costing: 'auto', costing_options: { auto: { shortest: true } } }
+        : { costing: 'truck', costing_options: { truck: valhallaTruckCosting(profile) } }),
       units: 'kilometers',
       directions_type: 'none',
     }
