@@ -50,6 +50,7 @@ struct ManualTripEntrySheet: View {
     @State private var locations: [LocationListItem] = []
     @State private var locationsLoading = true
     @State private var locationSearch = ""
+    @State private var nearest: NearestLocation?
     @State private var started = false
     @State private var saving = false
     @State private var errorMessage: String?
@@ -317,7 +318,8 @@ struct ManualTripEntrySheet: View {
                     symbol: Words.locationSymbol(location.type),
                     title: location.name,
                     detail: location.addressLine,
-                    selected: selected == location.id
+                    selected: selected == location.id,
+                    highlight: NearestLocation.badge(for: location, nearest: nearest, searching: isSearching)
                 ) {
                     choose(location)
                     advance()
@@ -326,15 +328,18 @@ struct ManualTripEntrySheet: View {
         }
     }
 
+    private var isSearching: Bool { !locationSearch.trimmingCharacters(in: .whitespaces).isEmpty }
+
     private func filteredLocations(excluding: String?) -> [LocationListItem] {
         let needle = locationSearch.trimmingCharacters(in: .whitespaces).lowercased()
-        return locations.filter { location in
+        let matches = locations.filter { location in
             guard location.id != excluding else { return false }
             guard !needle.isEmpty else { return true }
             return location.name.lowercased().contains(needle)
                 || (location.addressLine1 ?? "").lowercased().contains(needle)
                 || (location.city ?? "").lowercased().contains(needle)
         }
+        return NearestLocation.lifted(matches, nearest: nearest, searching: isSearching)
     }
 
     @ViewBuilder
@@ -505,6 +510,7 @@ struct ManualTripEntrySheet: View {
         do {
             let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
             locations = list.items.filter { !($0.isUncategorized ?? false) }
+            nearest = NearestLocation.find(in: locations, near: await LocationFix.shared.lastKnown())
         } catch {
             errorMessage = model.handle(error)
         }

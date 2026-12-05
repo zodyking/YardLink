@@ -161,7 +161,8 @@ struct PickupWizardView: View {
                     symbol: Words.locationSymbol(location.type),
                     title: location.name,
                     detail: locationDetail(location),
-                    selected: flow.originId == location.id
+                    selected: flow.originId == location.id,
+                    highlight: NearestLocation.badge(for: location, nearest: flow.nearest, searching: flow.isSearchingLocations)
                 ) { Task { await flow.choose(origin: location) } }
             }
         }
@@ -390,7 +391,8 @@ struct PickupWizardView: View {
                     symbol: Words.locationSymbol(location.type),
                     title: location.name,
                     detail: location.addressLine,
-                    selected: flow.destinationId == location.id
+                    selected: flow.destinationId == location.id,
+                    highlight: NearestLocation.badge(for: location, nearest: flow.nearest, searching: flow.isSearchingLocations)
                 ) { Task { await flow.choose(destination: location) } }
             }
         }

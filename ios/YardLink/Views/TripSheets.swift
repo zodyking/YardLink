@@ -113,6 +113,7 @@ struct LocationPickerSheet: View {
     let onPick: (LocationListItem, APIClient) async throws -> Void
 
     @State private var locations: [LocationListItem] = []
+    @State private var nearest: NearestLocation?
     @State private var search = ""
     @State private var loading = true
     @State private var savingId: String?
@@ -121,7 +122,9 @@ struct LocationPickerSheet: View {
     private var options: [LocationListItem] {
         let pool = locations.filter { $0.id != excludeId }
         let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !needle.isEmpty else { return pool }
+        guard !needle.isEmpty else {
+            return NearestLocation.lifted(pool, nearest: nearest, searching: false)
+        }
         return pool.filter {
             $0.name.lowercased().contains(needle)
                 || ($0.addressLine1 ?? "").lowercased().contains(needle)
@@ -149,7 +152,11 @@ struct LocationPickerSheet: View {
                                 title: location.name,
                                 detail: location.addressLine,
                                 trailing: savingId == location.id ? "SAVING" : nil,
-                                selected: selectedId == location.id
+                                selected: selectedId == location.id,
+                                highlight: NearestLocation.badge(
+                                    for: location, nearest: nearest,
+                                    searching: !search.trimmingCharacters(in: .whitespaces).isEmpty
+                                )
                             ) { Task { await pick(location) } }
                         }
                     }
@@ -175,6 +182,7 @@ struct LocationPickerSheet: View {
         do {
             let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
             locations = list.items.filter { !($0.isUncategorized ?? false) }
+            nearest = NearestLocation.find(in: locations.filter { $0.id != excludeId }, near: await LocationFix.shared.lastKnown())
         } catch {
             errorMessage = model.handle(error)
         }

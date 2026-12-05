@@ -361,6 +361,9 @@ struct OptionRow: View {
     var trailing: String?
     var selected = false
     var tint: Color = Brand.linkBlue
+    /// Small badge above the title ("NEAREST · 0.4 mi") that also tints the
+    /// row, used to pull one choice out of a list.
+    var highlight: String?
     let action: () -> Void
 
     var body: some View {
@@ -373,6 +376,11 @@ struct OptionRow: View {
                     .background(tint.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
+                    if let highlight {
+                        Label(highlight, systemImage: "location.fill")
+                            .font(.caption2.weight(.heavy))
+                            .foregroundColor(Brand.linkBlue)
+                    }
                     Text(title)
                         .font(.body.weight(.semibold))
                         .foregroundColor(Brand.navy)
@@ -396,11 +404,12 @@ struct OptionRow: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-            .background(Brand.paper)
+            .background(highlight == nil ? Brand.paper : Brand.skyWash)
             .clipShape(RoundedRectangle(cornerRadius: Brand.radius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Brand.radius, style: .continuous)
-                    .stroke(selected ? Brand.linkBlue : Brand.line, lineWidth: selected ? 2 : 1)
+                    .stroke(selected || highlight != nil ? Brand.linkBlue : Brand.line,
+                            lineWidth: selected ? 2 : (highlight != nil ? 1.5 : 1))
             )
             .shadow(color: Brand.navy.opacity(0.05), radius: 6, x: 0, y: 2)
         }

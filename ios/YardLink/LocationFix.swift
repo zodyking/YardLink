@@ -53,6 +53,16 @@ final class LocationFix: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// Where the phone last was, however old. Used to rank lists, where a
+    /// position from a few minutes ago is plenty; falls back to a quick fresh
+    /// fix when the phone has nothing cached.
+    func lastKnown() async -> GpsFix? {
+        if let cached = manager.location, cached.horizontalAccuracy >= 0 {
+            return Self.fix(cached)
+        }
+        return await current(timeoutSeconds: 2)
+    }
+
     private func finish(_ fix: GpsFix?) {
         timeout?.cancel()
         timeout = nil

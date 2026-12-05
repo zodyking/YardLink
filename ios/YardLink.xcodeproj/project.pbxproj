@@ -36,6 +36,7 @@
 		A1B2C3D40000000000000049 /* LocationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000048 /* LocationsView.swift */; };
 		A1B2C3D4000000000000004B /* EquipmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000004A /* EquipmentView.swift */; };
 		A1B2C3D4000000000000004D /* Equipment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000004C /* Equipment.swift */; };
+		A1B2C3D400000000000001CE /* NearestLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001CF /* NearestLocation.swift */; };
 		A1B2C3D4000000000000004F /* LocationFix.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000004E /* LocationFix.swift */; };
 		A1B2C3D40000000000000051 /* PickupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000050 /* PickupFlow.swift */; };
 		A1B2C3D40000000000000053 /* TripFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000052 /* TripFiles.swift */; };
@@ -168,6 +169,7 @@
 		A1B2C3D40000000000000048 /* LocationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000004A /* EquipmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EquipmentView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000004C /* Equipment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Equipment.swift; sourceTree = "<group>"; };
+		A1B2C3D400000000000001CF /* NearestLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearestLocation.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000004E /* LocationFix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationFix.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000050 /* PickupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickupFlow.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000052 /* TripFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripFiles.swift; sourceTree = "<group>"; };
@@ -292,6 +294,7 @@
 				A1B2C3D4000000000000001C /* Theme.swift */,
 				A1B2C3D4000000000000004C /* Equipment.swift */,
 				A1B2C3D4000000000000004E /* LocationFix.swift */,
+				A1B2C3D400000000000001CF /* NearestLocation.swift */,
 				A1B2C3D40000000000000050 /* PickupFlow.swift */,
 				A1B2C3D40000000000000052 /* TripFiles.swift */,
 				A1B2C3D40000000000000005 /* Views */,
@@ -628,6 +631,7 @@
 				A1B2C3D40000000000000061 /* LocationAuditView.swift in Sources */,
 				A1B2C3D4000000000000004D /* Equipment.swift in Sources */,
 				A1B2C3D4000000000000004F /* LocationFix.swift in Sources */,
+				A1B2C3D400000000000001CE /* NearestLocation.swift in Sources */,
 				A1B2C3D40000000000000051 /* PickupFlow.swift in Sources */,
 				A1B2C3D40000000000000053 /* TripFiles.swift in Sources */,
 				A1B2C3D40000000000000055 /* TripCard.swift in Sources */,

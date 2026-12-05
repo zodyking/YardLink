@@ -59,6 +59,8 @@ final class PickupFlow: ObservableObject {
 
     @Published private(set) var locations: [LocationListItem] = []
     @Published private(set) var locationsLoading = true
+    /// The location closest to where the phone last was, pulled to the top.
+    @Published private(set) var nearest: NearestLocation?
     @Published private(set) var inventory: SiteInventory?
     @Published private(set) var inventoryLoading = false
     @Published private(set) var resolution: PoolResolution?
@@ -218,9 +220,15 @@ final class PickupFlow: ObservableObject {
         return true
     }
 
-    var originOptions: [LocationListItem] { Self.filter(locations, by: locationSearch) }
+    var isSearchingLocations: Bool { !locationSearch.trimmingCharacters(in: .whitespaces).isEmpty }
+    var originOptions: [LocationListItem] {
+        NearestLocation.lifted(Self.filter(locations, by: locationSearch), nearest: nearest, searching: isSearchingLocations)
+    }
     var destinationOptions: [LocationListItem] {
-        Self.filter(locations.filter { $0.id != originId }, by: locationSearch)
+        NearestLocation.lifted(
+            Self.filter(locations.filter { $0.id != originId }, by: locationSearch),
+            nearest: nearest, searching: isSearchingLocations
+        )
     }
 
     private static func filter(_ items: [LocationListItem], by search: String) -> [LocationListItem] {
@@ -274,6 +282,7 @@ final class PickupFlow: ObservableObject {
             do {
                 let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
                 locations = list.items.filter { !($0.isUncategorized ?? false) }
+                nearest = NearestLocation.find(in: locations, near: await LocationFix.shared.lastKnown())
             } catch {
                 errorMessage = model.handle(error)
             }
