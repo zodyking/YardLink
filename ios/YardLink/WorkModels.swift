@@ -447,6 +447,8 @@ struct LocationListItem: Decodable, Identifiable, Hashable {
     let availableChassis: Int?
     let isUncategorized: Bool?
     let matchedNumbers: [String]?
+    let latitude: Double?
+    let longitude: Double?
 
     var addressLine: String {
         [addressLine1, [city, state].compactMap { $0 }.joined(separator: ", ")]

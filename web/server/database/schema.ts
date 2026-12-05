@@ -805,6 +805,121 @@ export const fuelReceipts = pgTable('fuel_receipts', {
 ])
 
 /* ============================================================
+   Maintenance reports (driver vehicle inspection + repair ticket)
+   Statuses, severities and catalog ids are plain text checked by
+   #shared/utils/maintenance, so a new part or status needs no enum
+   migration.
+   ============================================================ */
+
+/** One inspection by one driver, and the ticket it opens. */
+export const maintenanceReports = pgTable('maintenance_reports', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  /** MR-00012: numbered per company, in the order reports arrive. */
+  seq: integer('seq').notNull(),
+  driverId: uuid('driver_id').notNull().references(() => drivers.id, { onDelete: 'cascade' }),
+  reportedByUserId: uuid('reported_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  driverName: text('driver_name').notNull(),
+  /** PRE_TRIP | POST_TRIP | EN_ROUTE */
+  inspectionType: text('inspection_type').notNull(),
+  inspectedAt: utc('inspected_at').notNull(),
+  tractorNumber: text('tractor_number'),
+  chassisNumber: text('chassis_number'),
+  containerNumber: text('container_number'),
+  odometer: integer('odometer'),
+  locationText: text('location_text'),
+  latitude: numeric('latitude', { precision: 10, scale: 7 }),
+  longitude: numeric('longitude', { precision: 10, scale: 7 }),
+  /** The zones the driver opened and walked, for the record. */
+  zonesChecked: jsonb('zones_checked').$type<string[]>().notNull().default([]),
+  safeToOperate: boolean('safe_to_operate').notNull(),
+  /** The driver's typed name as signature, with `certifiedAt`. */
+  signatureName: text('signature_name').notNull(),
+  certifiedAt: utc('certified_at').notNull(),
+  notes: text('notes'),
+  /** Rolled up from the defects: NO_DEFECTS | OPEN | IN_REPAIR | AWAITING_CHECK | CLOSED */
+  status: text('status').notNull(),
+  closedAt: utc('closed_at'),
+  createdAt: utc('created_at').notNull().defaultNow(),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+  deletedAt: utc('deleted_at'),
+}, t => [
+  uniqueIndex('maintenance_reports_company_seq_key').on(t.companyId, t.seq),
+  index('maintenance_reports_company_idx').on(t.companyId, t.status, t.createdAt),
+  index('maintenance_reports_driver_idx').on(t.driverId, t.createdAt),
+])
+
+/** One defect on a report. Its own status moves until the driver checks the repair. */
+export const maintenanceDefects = pgTable('maintenance_defects', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  reportId: uuid('report_id').notNull().references(() => maintenanceReports.id, { onDelete: 'cascade' }),
+  /** 1, 2, 3… within the report. */
+  number: integer('number').notNull(),
+  unit: text('unit').notNull(),
+  zoneId: text('zone_id').notNull(),
+  itemId: text('item_id').notNull(),
+  /** Labels as they read when reported, so a later catalog rename keeps old reports intact. */
+  zoneLabel: text('zone_label').notNull(),
+  itemLabel: text('item_label').notNull(),
+  position: text('position'),
+  defect: text('defect').notNull(),
+  /** MINOR | MAJOR | OOS */
+  severity: text('severity').notNull(),
+  notes: text('notes'),
+  /** OPEN | IN_REPAIR | REPAIRED | VERIFIED */
+  status: text('status').notNull().default('OPEN'),
+  /** How many times the driver sent it back as "still needs work". */
+  reopenCount: integer('reopen_count').notNull().default(0),
+  repairedAt: utc('repaired_at'),
+  verifiedAt: utc('verified_at'),
+  createdAt: utc('created_at').notNull().defaultNow(),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+}, t => [
+  uniqueIndex('maintenance_defects_report_number_key').on(t.reportId, t.number),
+  index('maintenance_defects_company_idx').on(t.companyId, t.status),
+])
+
+/** The ticket's history: reported, in the shop, repaired, checked, sent back, notes. */
+export const maintenanceUpdates = pgTable('maintenance_updates', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  reportId: uuid('report_id').notNull().references(() => maintenanceReports.id, { onDelete: 'cascade' }),
+  defectId: uuid('defect_id').references(() => maintenanceDefects.id, { onDelete: 'cascade' }),
+  /** REPORTED | START_REPAIR | MARK_REPAIRED | VERIFY | REOPEN | NOTE */
+  action: text('action').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status'),
+  note: text('note'),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  actorName: text('actor_name').notNull(),
+  /** DRIVER | ADMIN, as they were when they acted. */
+  actorRole: text('actor_role').notNull(),
+  createdAt: utc('created_at').notNull().defaultNow(),
+}, t => [index('maintenance_updates_report_idx').on(t.reportId, t.createdAt)])
+
+/**
+ * A photo of damage or of a repair. Uploaded on its own first (so a weak
+ * signal never loses a whole report), then attached to a defect and the
+ * update it belongs to when the report or update is saved.
+ */
+export const maintenancePhotos = pgTable('maintenance_photos', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  uploadedByUserId: uuid('uploaded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  reportId: uuid('report_id').references(() => maintenanceReports.id, { onDelete: 'cascade' }),
+  defectId: uuid('defect_id').references(() => maintenanceDefects.id, { onDelete: 'cascade' }),
+  updateId: uuid('update_id').references(() => maintenanceUpdates.id, { onDelete: 'set null' }),
+  storageKey: text('storage_key').notNull(),
+  mimeType: text('mime_type').notNull(),
+  sizeBytes: integer('size_bytes').notNull().default(0),
+  createdAt: utc('created_at').notNull().defaultNow(),
+}, t => [
+  index('maintenance_photos_report_idx').on(t.reportId),
+  index('maintenance_photos_uploader_idx').on(t.uploadedByUserId, t.createdAt),
+])
+
+/* ============================================================
    Notifications and audit
    ============================================================ */
 

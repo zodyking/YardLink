@@ -17,6 +17,7 @@ Container and yard management for drayage fleets. Drivers work their trips from 
 - **Equipment history:** every container's history is grouped by duty cycle, so a reused container number starts clean. Chassis keep their own continuous history.
 - **Dispatch tasks and messages:** assign work to drivers, track steps, and keep one conversation per driver.
 - **Locations and yard:** search any container or chassis, see what is on site, and keep location notes.
+- **Maintenance reports:** a driver inspection (DVIR) on the phone. The driver taps parts of a 2D truck (tractor, chassis, container) and works through 148 checkpoints with nearly 800 preset defects drawn from the federal pre-trip and inspection lists, marking where each defect is (down to the tire) and how serious it is, with photos. Filing the report opens a repair ticket and tells dispatch. Dispatch marks repairs done from **Maintenance** in the web console, and the driver checks each repair or sends it back until the ticket closes. Every ticket exports as a PDF with photos, or as a text message with dates and times.
 - **Time cards and documents:** driver time cards and trip documents are stored on your server.
 - **Email, if you want it:** welcome and confirmation emails for new accounts, and optional copies of work assignments and messages. Each person chooses what they get.
 - **Camera number reading:** the server reads container numbers from photos. No outside recognition service is used.

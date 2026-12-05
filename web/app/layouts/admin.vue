@@ -24,6 +24,7 @@ const nav: Array<{
       { to: '/messages', label: 'Messages', icon: 'messages', badge: true },
       { to: '/admin/inventory', label: 'Inventory', icon: 'inventory' },
       { to: '/admin/drivers', label: 'Drivers', icon: 'drivers' },
+      { to: '/admin/maintenance', label: 'Maintenance', icon: 'wrench' },
     ],
   },
   {
