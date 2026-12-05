@@ -288,6 +288,13 @@
       "when": 1797200000000,
       "tag": "0040_bridge_speeds",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0041_maintenance_reports",
+      "breakpoints": true
     }
   ]
 }

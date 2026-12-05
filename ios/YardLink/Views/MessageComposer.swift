@@ -13,6 +13,8 @@ struct MessageComposer: UIViewControllerRepresentable {
     let body: String
     /// Photos to attach, already fetched from the server.
     var attachments: [(data: Data, fileName: String)] = []
+    /// Other files with their own type, such as a PDF (`com.adobe.pdf`).
+    var documents: [(data: Data, fileName: String, typeIdentifier: String)] = []
     var onFinish: (Bool) -> Void = { _ in }
 
     /// False on a device with no SMS (and in the simulator), where the
@@ -29,6 +31,9 @@ struct MessageComposer: UIViewControllerRepresentable {
         if MFMessageComposeViewController.canSendAttachments() {
             for attachment in attachments {
                 composer.addAttachmentData(attachment.data, typeIdentifier: "public.jpeg", filename: attachment.fileName)
+            }
+            for document in documents {
+                composer.addAttachmentData(document.data, typeIdentifier: document.typeIdentifier, filename: document.fileName)
             }
         }
         return composer

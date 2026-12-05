@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Home's Tools menu: a short list of utilities that don't belong on the
-/// main tab bar (Time Cards, Fuel Receipts, …). Bridge Crossing Times only
+/// main tab bar (Time Cards, Maintenance Report, Fuel Receipts, …). Bridge Crossing Times only
 /// appears once a dispatcher turns it on for the company in Settings.
 struct ToolsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -40,6 +40,14 @@ struct ToolsView: View {
                         detail: "Your stops for each day, ready to send."
                     ) {
                         TimeCardsView()
+                    }
+
+                    row(
+                        icon: "wrench.and.screwdriver.fill",
+                        title: "Maintenance Report",
+                        detail: "Inspect the truck, report defects with photos, and follow each repair until it's fixed."
+                    ) {
+                        MaintenanceReportsView()
                     }
 
                     checkCsxRow
