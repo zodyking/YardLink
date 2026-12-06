@@ -160,18 +160,6 @@ struct MaintenanceInspectionView: View {
                     unitField("Location (optional)", text: $location, symbol: "mappin.and.ellipse", placeholder: "Yard, terminal or road")
                 }
 
-                if let catalog {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checklist").font(.title3).foregroundColor(Brand.linkBlue)
-                        Text("\(zones.count) areas · \(catalog.itemCount) checkpoints · \(catalog.defectCount) preset defects, from the federal DVIR and pre-trip lists.")
-                            .font(.footnote)
-                            .foregroundColor(Brand.muted)
-                    }
-                    .padding(12)
-                    .background(Brand.skyWash)
-                    .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
-                }
-            }
             .padding(16)
             .padding(.bottom, 90)
         }
@@ -900,33 +888,6 @@ struct DefectEditorSheet: View {
                         }
                     }
 
-                    SectionTitle(text: "How serious")
-                    VStack(spacing: 8) {
-                        ForEach(MaintenanceSeverity.allCases) { level in
-                            Button { severity = level } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: level.symbol).font(.title3).foregroundColor(level.color)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(level.label).font(.subheadline.weight(.bold)).foregroundColor(Brand.navy)
-                                        Text(level.detail).font(.caption).foregroundColor(Brand.muted)
-                                    }
-                                    Spacer()
-                                    Image(systemName: severity == level ? "largecircle.fill.circle" : "circle")
-                                        .font(.title3)
-                                        .foregroundColor(severity == level ? level.color : Brand.line)
-                                }
-                                .padding(12)
-                                .background(severity == level ? level.color.opacity(0.08) : Brand.paper)
-                                .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous)
-                                        .stroke(severity == level ? level.color : Brand.line, lineWidth: severity == level ? 2 : 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
                     Group {
                         SectionTitle(text: "Photos")
                         MaintenancePhotoStrip(photos: $photos, uploader: uploader)
@@ -936,6 +897,14 @@ struct DefectEditorSheet: View {
                             TextField("Size, sound, smell, how long it's been like this…", text: $notes, axis: .vertical)
                                 .lineLimit(2...5)
                         }
+
+                        FieldLabel(text: "How serious")
+                        HStack(spacing: 8) {
+                            ForEach(MaintenanceSeverity.allCases) { level in
+                                severityButton(level)
+                            }
+                        }
+                        Text(severity.detail).font(.caption).foregroundColor(Brand.muted)
 
                         if target.existing != nil {
                             Button("Remove This Defect", role: .destructive) {
@@ -966,6 +935,22 @@ struct DefectEditorSheet: View {
             }
             .onAppear(perform: load)
         }
+    }
+
+    private func severityButton(_ level: MaintenanceSeverity) -> some View {
+        let on = severity == level
+        return Button { severity = level } label: {
+            Text(level.label)
+                .font(.footnote.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .foregroundColor(on ? .white : level.color)
+                .background(on ? level.color : level.color.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func presetRow(_ option: MaintenanceCatalog.DefectPreset?) -> some View {

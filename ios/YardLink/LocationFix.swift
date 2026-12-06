@@ -57,10 +57,14 @@ final class LocationFix: NSObject, CLLocationManagerDelegate {
     /// position from a few minutes ago is plenty; falls back to a quick fresh
     /// fix when the phone has nothing cached.
     func lastKnown() async -> GpsFix? {
-        if let cached = manager.location, cached.horizontalAccuracy >= 0 {
+        if let cached = manager.location, cached.horizontalAccuracy >= 0,
+           -cached.timestamp.timeIntervalSinceNow < 300 {
             return Self.fix(cached)
         }
-        return await current(timeoutSeconds: 2)
+        // An old cached position can be from another yard hours ago, which
+        // would highlight the wrong place; ask for a fresh one instead.
+        if let fresh = await current(timeoutSeconds: 5) { return fresh }
+        return manager.location.map(Self.fix)
     }
 
     private func finish(_ fix: GpsFix?) {

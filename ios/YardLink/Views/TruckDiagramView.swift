@@ -18,6 +18,9 @@ struct TruckDiagramView: View {
     let marks: [String: Mark]
     var selected: String?
     var showsContainer = true
+    /// Only the zones with defects get a marker: for a finished report, where
+    /// "not checked" markers would just be noise.
+    var defectsOnly = false
     let onTap: (String) -> Void
 
     static let gridWidth: CGFloat = 1000
@@ -48,7 +51,7 @@ struct TruckDiagramView: View {
                         .accessibilityAddTraits(.isButton)
                 }
 
-                ForEach(TruckZoneShape.all.filter { showsContainer || $0.id != "k_box" }) { zone in
+                ForEach(TruckZoneShape.all.filter { (showsContainer || $0.id != "k_box") && showsPin(marks[$0.id]) }) { zone in
                     ZonePin(mark: marks[zone.id] ?? .unchecked, selected: selected == zone.id)
                         .position(x: zone.anchor.x * scale, y: zone.anchor.y * scale)
                         .allowsHitTesting(false)
@@ -61,18 +64,25 @@ struct TruckDiagramView: View {
         .animation(.easeInOut(duration: 0.25), value: marks)
     }
 
+    private func showsPin(_ mark: Mark?) -> Bool {
+        guard defectsOnly else { return true }
+        if case .defects = mark { return true }
+        return false
+    }
+
     private func fill(for mark: Mark, selected: Bool) -> Color {
         switch mark {
         case .unchecked: return Brand.linkBlue.opacity(selected ? 0.16 : 0.001)
-        case .ok: return Brand.ok.opacity(selected ? 0.22 : 0.08)
+        case .ok: return defectsOnly ? Color.white.opacity(0.001) : Brand.ok.opacity(selected ? 0.22 : 0.08)
         case .defects(_, let worst): return worst.color.opacity(selected ? 0.32 : 0.2)
         }
     }
 
     private func stroke(for mark: Mark) -> Color {
         switch mark {
-        case .unchecked: return Brand.linkBlue.opacity(0.28)
-        case .ok: return Brand.ok.opacity(0.5)
+        // No outline until a zone has something to say; the pins are enough.
+        case .unchecked: return .clear
+        case .ok: return defectsOnly ? .clear : Brand.ok.opacity(0.45)
         case .defects(_, let worst): return worst.color.opacity(0.8)
         }
     }
@@ -91,12 +101,14 @@ private struct ZonePin: View {
     let mark: TruckDiagramView.Mark
     let selected: Bool
 
+    private var isUnchecked: Bool { mark == .unchecked }
+
     var body: some View {
         ZStack {
             switch mark {
             case .unchecked:
-                Circle().fill(Color.white).overlay(Circle().stroke(Brand.linkBlue, lineWidth: 2))
-                Circle().fill(Brand.linkBlue).frame(width: 6, height: 6)
+                Circle().fill(Color.white.opacity(0.92)).overlay(Circle().stroke(Brand.linkBlue.opacity(0.55), lineWidth: 1.5))
+                Circle().fill(Brand.linkBlue.opacity(0.7)).frame(width: 5, height: 5)
             case .ok:
                 Circle().fill(Brand.ok)
                 Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundColor(.white)
@@ -105,8 +117,8 @@ private struct ZonePin: View {
                 Text("\(count)").font(.system(size: 11, weight: .heavy)).foregroundColor(.white)
             }
         }
-        .frame(width: 22, height: 22)
-        .shadow(color: Brand.navy.opacity(0.3), radius: 3, x: 0, y: 1)
+        .frame(width: isUnchecked ? 15 : 22, height: isUnchecked ? 15 : 22)
+        .shadow(color: Brand.navy.opacity(isUnchecked ? 0.12 : 0.3), radius: 3, x: 0, y: 1)
         .scaleEffect(selected ? 1.25 : 1)
     }
 }

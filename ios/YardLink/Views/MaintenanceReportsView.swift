@@ -30,8 +30,6 @@ struct MaintenanceReportsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let errorMessage { ErrorBanner(message: errorMessage) }
 
-                hero
-
                 if let list, list.counts.awaitingCheck > 0, filter != .closed {
                     Banner(
                         kind: .info,
@@ -100,14 +98,6 @@ struct MaintenanceReportsView: View {
         .refreshable { await load() }
     }
 
-    private var hero: some View {
-        HStack(spacing: 10) {
-            StatTile(value: list?.counts.active, label: "Open", color: Brand.navy, symbol: "wrench.adjustable.fill")
-            StatTile(value: list?.counts.awaitingCheck, label: "Your check", color: Brand.linkBlue, symbol: "hand.raised.fill")
-            StatTile(value: list?.counts.outOfService, label: "Out of service", color: Brand.danger, symbol: "xmark.octagon.fill")
-        }
-    }
-
     private func load() async {
         guard let api = model.api else { return }
         errorMessage = nil
@@ -117,31 +107,6 @@ struct MaintenanceReportsView: View {
             errorMessage = model.handle(error)
         }
         loading = false
-    }
-}
-
-private struct StatTile: View {
-    let value: Int?
-    let label: String
-    let color: Color
-    let symbol: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .bold)).foregroundColor(color)
-            Text(value.map { "\($0)" } ?? "–")
-                .font(.system(size: 26, weight: .heavy, design: .rounded))
-                .foregroundColor((value ?? 0) > 0 ? color : Brand.muted)
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .bold))
-                .tracking(0.6)
-                .foregroundColor(Brand.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface()
     }
 }
 
@@ -209,11 +174,13 @@ struct RepairProgressBar: View {
     let done: Int
     let total: Int
     var color: Color = Brand.ok
+    /// The empty part of the bar; lighter on a dark background.
+    var track: Color = Brand.line
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Brand.line)
+                Capsule().fill(track)
                 Capsule()
                     .fill(done == total ? Brand.ok : color)
                     .frame(width: total == 0 ? 0 : geo.size.width * CGFloat(done) / CGFloat(total))
