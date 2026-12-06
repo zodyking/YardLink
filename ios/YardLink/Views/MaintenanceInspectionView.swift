@@ -159,7 +159,7 @@ struct MaintenanceInspectionView: View {
                     unitField("Odometer", text: $odometer, symbol: "gauge.with.dots.needle.33percent", placeholder: defaults?.lastOdometer.map { "Last: \($0)" } ?? "Miles", numeric: true)
                     unitField("Location (optional)", text: $location, symbol: "mappin.and.ellipse", placeholder: "Yard, terminal or road")
                 }
-
+            }
             .padding(16)
             .padding(.bottom, 90)
         }
