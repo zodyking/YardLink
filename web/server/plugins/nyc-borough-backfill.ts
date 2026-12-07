@@ -1,5 +1,5 @@
 import { eq, isNull } from 'drizzle-orm'
-import { isGenericNewYorkCity, normalizeCityState, nycBorough } from '#shared/utils/us-address'
+import { boroughMailingCity, isUnplacedNewYorkCity, normalizeCityState, nycBorough } from '#shared/utils/us-address'
 import { locations } from '../database/schema'
 import { normalizeAddress, useGeocoder } from '../services/geocoding'
 
@@ -8,10 +8,10 @@ const MAX_LOOKUPS = 60
 
 /**
  * Fixes locations saved before cities were tidied: "New York, New York"
- * becomes the borough ("Queens, NY"). The ZIP decides when there is one;
- * otherwise the pin is looked up on the map to find the borough (and a
- * missing ZIP). Runs shortly after boot and only touches rows that need it,
- * so later boots do nothing.
+ * becomes the borough ("Queens, NY"), or stays "New York, NY" in Manhattan.
+ * The ZIP decides when there is one; otherwise the pin is looked up on the
+ * map to find the borough and fill in the ZIP. Runs shortly after boot and
+ * only touches rows that need it, so later boots do nothing.
  */
 export default defineNitroPlugin(() => {
   setTimeout(async () => {
@@ -36,14 +36,14 @@ export default defineNitroPlugin(() => {
         let next = normalizeCityState(row)
         let postalCode = row.postalCode
 
-        if (isGenericNewYorkCity(next.city, next.state) && row.latitude && row.longitude && lookups < MAX_LOOKUPS) {
+        if (isUnplacedNewYorkCity(next.city, next.state, postalCode) && row.latitude && row.longitude && lookups < MAX_LOOKUPS) {
           lookups++
           const found = await useGeocoder().reverse(Number(row.latitude), Number(row.longitude)).catch(() => null)
           const result = found?.result
           if (result) {
             postalCode = postalCode || result.postalCode
             const borough = nycBorough(result.city)
-            next = borough ? { city: borough, state: 'NY' } : normalizeCityState({ ...next, postalCode })
+            next = borough ? { city: boroughMailingCity(borough), state: 'NY' } : normalizeCityState({ ...next, postalCode })
           }
           await new Promise(resolve => setTimeout(resolve, 1_100))
         }

@@ -30,7 +30,7 @@ describe('localityFromPhoton', () => {
   })
 
   it('maps the other boroughs from county', () => {
-    expect(localityFromPhoton({ city: 'New York', county: 'New York County', state: 'New York' })).toBe('Manhattan')
+    expect(localityFromPhoton({ city: 'New York', county: 'New York County', state: 'New York' })).toBe('New York')
     expect(localityFromPhoton({ city: 'New York', county: 'Queens County', state: 'New York' })).toBe('Queens')
     expect(localityFromPhoton({ city: 'New York', district: 'The Bronx', state: 'New York' })).toBe('Bronx')
     expect(localityFromPhoton({ city: 'New York', county: 'Richmond County', state: 'New York' })).toBe('Staten Island')
@@ -131,6 +131,12 @@ describe('normalizeCityState', () => {
   it('fills a missing city from the ZIP and tidies a borough spelling', () => {
     expect(normalizeCityState({ city: null, state: 'NY', postalCode: '10455' })).toEqual({ city: 'Bronx', state: 'NY' })
     expect(normalizeCityState({ city: 'kings county', state: 'ny', postalCode: null })).toEqual({ city: 'Brooklyn', state: 'NY' })
+  })
+
+  it('keeps New York for Manhattan, the standard mailing city', () => {
+    expect(normalizeCityState({ city: 'New York', state: 'New York', postalCode: '10001' })).toEqual({ city: 'New York', state: 'NY' })
+    expect(normalizeCityState({ city: 'Manhattan', state: 'NY', postalCode: '10013' })).toEqual({ city: 'New York', state: 'NY' })
+    expect(normalizeCityState({ city: null, state: 'NY', postalCode: '10027' })).toEqual({ city: 'New York', state: 'NY' })
   })
 
   it('keeps neighborhoods, other states, and New York without a ZIP', () => {
