@@ -53,7 +53,6 @@
 		A1B2C3D400000000000001CB /* MaintenanceReportsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001CA /* MaintenanceReportsView.swift */; };
 		A1B2C3D400000000000001CD /* MaintenanceTicketView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001CC /* MaintenanceTicketView.swift */; };
 		A1B2C3D400000000000001A9 /* BridgeCrossingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001A8 /* BridgeCrossingsView.swift */; };
-		A1B2C3D400000000000001C1 /* TrafficCorridorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001C0 /* TrafficCorridorsView.swift */; };
 		A1B2C3D400000000000001AB /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000001AA /* ToolsView.swift */; };
 		A1B2C3D4000000000000005B /* TimeCardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000005A /* TimeCardsView.swift */; };
 		A1B2C3D4000000000000005D /* EquipmentForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000005C /* EquipmentForms.swift */; };
@@ -186,7 +185,6 @@
 		A1B2C3D400000000000001CA /* MaintenanceReportsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintenanceReportsView.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000001CC /* MaintenanceTicketView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintenanceTicketView.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000001A8 /* BridgeCrossingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeCrossingsView.swift; sourceTree = "<group>"; };
-		A1B2C3D400000000000001C0 /* TrafficCorridorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficCorridorsView.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000000001AA /* ToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000005A /* TimeCardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeCardsView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000005C /* EquipmentForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EquipmentForms.swift; sourceTree = "<group>"; };
@@ -344,7 +342,6 @@
 				A1B2C3D400000000000001CA /* MaintenanceReportsView.swift */,
 				A1B2C3D400000000000001CC /* MaintenanceTicketView.swift */,
 				A1B2C3D400000000000001A8 /* BridgeCrossingsView.swift */,
-				A1B2C3D400000000000001C0 /* TrafficCorridorsView.swift */,
 				A1B2C3D400000000000001AA /* ToolsView.swift */,
 			);
 			path = Views;
@@ -650,7 +647,6 @@
 				A1B2C3D400000000000001CB /* MaintenanceReportsView.swift in Sources */,
 				A1B2C3D400000000000001CD /* MaintenanceTicketView.swift in Sources */,
 				A1B2C3D400000000000001A9 /* BridgeCrossingsView.swift in Sources */,
-				A1B2C3D400000000000001C1 /* TrafficCorridorsView.swift in Sources */,
 				A1B2C3D400000000000001AB /* ToolsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

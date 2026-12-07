@@ -4,8 +4,8 @@
  * This is a usability layer only — every API route independently enforces role
  * and tenant rules server-side (spec 21).
  *
- * Dispatchers (ADMIN) land on the map board. `/` stays the driver operational
- * home, so signed-in admins are redirected away from it.
+ * Admins land on the admin pages. Everyone else signed in sees `/`, which
+ * points them to the iPhone app, where all the day-to-day work happens.
  */
 import { roleHomePath } from '#shared/utils/domain'
 
@@ -42,23 +42,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo({ path: '/login', query: to.fullPath === '/' ? undefined : { redirect: to.fullPath } })
   }
 
-  // Messages belong to everyone; each role keeps its own shell around them.
-  if (to.path === '/messages' || to.path.startsWith('/messages/')) return
-
+  // The web is only for running the server. Admins get the admin pages;
+  // everyone else gets the page that points them to the iPhone app.
   const isAdminRoute = to.path.startsWith('/admin')
-  const locationPool = to.path === '/locations' || to.path.startsWith('/locations/')
-  const containerRecord = to.path.startsWith('/containers')
-  const moreArea = to.path === '/more' || to.path.startsWith('/reset')
-
-  if (isAdminRoute && user.value?.role !== 'ADMIN') {
-    return navigateTo('/')
+  if (user.value?.role === 'ADMIN') {
+    if (!isAdminRoute) return navigateTo('/admin')
+    return
   }
-
-  // Location records are a shared company asset — admins create them, drivers
-  // pick them. Pickup/scan remain driver-only. The More cheat-code box and
-  // hidden operator page (clear records) stay reachable
-  // for admins.
-  if (!isAdminRoute && user.value?.role === 'ADMIN' && !locationPool && !containerRecord && !moreArea) {
-    return navigateTo(roleHomePath('ADMIN'))
-  }
+  if (to.path !== '/') return navigateTo('/')
 })

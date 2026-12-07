@@ -296,7 +296,7 @@ export async function buildMaintenancePdf(input: MaintenancePdfInput, loadPhoto:
   text(safeNow ? 'Safe to operate' : 'NOT safe to operate', MARGIN + 12, y - 10, 10.5, bold, safeColor)
   const safeDetail = input.defects.length === 0
     ? 'No defects found.'
-    : `${verified} of ${input.defects.length} repairs checked by the driver${oos ? ` - ${oos} out-of-service ${oos === 1 ? 'defect' : 'defects'} open` : ''}.`
+    : `${verified} of ${input.defects.length} fixed${oos ? ` - ${oos} out-of-service ${oos === 1 ? 'defect' : 'defects'} open` : ''}.`
   text(safeDetail, MARGIN + 12, y - 21, 8, font, MUTED)
   y -= 38
 
@@ -434,7 +434,7 @@ export async function buildMaintenancePdf(input: MaintenancePdfInput, loadPhoto:
     text('No repairs needed.', rx, y - 11, 7.5, font, INK)
   }
   else if (verified === input.defects.length) {
-    text('All repairs made and checked by the driver.', rx, y - 11, 7.5, bold, OK)
+    text('All defects fixed.', rx, y - 11, 7.5, bold, OK)
     if (r.closedAt) text(`Closed ${when(r.closedAt)}`, rx, y - 42, 7, font, MUTED)
   }
   else {

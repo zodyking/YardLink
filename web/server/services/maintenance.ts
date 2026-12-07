@@ -822,9 +822,9 @@ async function tellOtherSide(
     OPEN: 'still needs work',
     IN_REPAIR: 'is in the shop',
     REPAIRED: 'was repaired. Check the repair in Tools → Maintenance',
-    VERIFIED: 'was checked and is fixed',
+    VERIFIED: 'is fixed',
   }
-  const done = detail.report.status === 'CLOSED' ? `\n✅ ${detail.report.number} is closed: every repair checked.` : ''
+  const done = detail.report.status === 'CLOSED' ? `\n✅ ${detail.report.number} is closed: every defect fixed.` : ''
   const body = `🔧 ${detail.report.number} #${changed.defectNumber} ${what} ${verb[changed.to]}.${note ? `\n"${note}"` : ''}${done}`
   const thread = await dispatchThreadFor(db, auth.companyId, driverUserId)
   await postMessage(db, { companyId: auth.companyId, threadId: thread.id, senderUserId: auth.userId, senderName: auth.fullName, body })

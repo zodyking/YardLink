@@ -3,10 +3,9 @@ import SwiftUI
 import UIKit
 
 /// One repair ticket: the inspection it came from, every defect with its
-/// photos and status, and the driver's part in closing it. When the shop
-/// marks a repair done, the driver checks it here: fixed correctly, or
-/// still needs work with a note and new photos. Repeats until every defect
-/// is checked. The whole ticket goes out as a PDF or a text with photos.
+/// photos and status. The driver runs the repairs: in the shop, then fixed,
+/// or sent back with a note and photos if a fix didn't hold. The ticket
+/// closes when every defect is fixed. It goes out as a PDF or a text.
 struct MaintenanceTicketView: View {
     @EnvironmentObject private var model: AppModel
     let reportId: String
@@ -123,7 +122,7 @@ struct MaintenanceTicketView: View {
             if !detail.defects.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("\(checked) of \(detail.defects.count) repairs checked")
+                        Text("\(checked) of \(detail.defects.count) fixed")
                         Spacer()
                         if r.oosCount > 0 {
                             Label("\(r.oosCount) out of service", systemImage: "xmark.octagon.fill").foregroundColor(Color(red: 1, green: 0.62, blue: 0.58))
@@ -148,12 +147,12 @@ struct MaintenanceTicketView: View {
                     kind: .error,
                     title: "Not safe to operate",
                     message: r.oosCount > 0
-                        ? "Don't run this truck until the out-of-service \(r.oosCount == 1 ? "defect is" : "defects are") repaired and checked."
-                        : "You marked this truck not safe to run. Hold it until the repairs are checked."
+                        ? "Don't run this truck until the out-of-service \(r.oosCount == 1 ? "defect is" : "defects are") fixed."
+                        : "You marked this truck not safe to run. Hold it until the defects are fixed."
                 )
             }
             if r.state == .closed {
-                Banner(kind: .success, title: "Ticket closed", message: "Every repair was checked and fixed correctly.")
+                Banner(kind: .success, title: "Ticket closed", message: "Every defect is fixed.")
             }
 
             // Quick actions.
@@ -477,14 +476,18 @@ private struct DefectCard: View {
             } else {
                 HStack(spacing: 8) {
                     ForEach(actions) { action in
-                        Button(action.label) { onAction(action) }
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
-                            .foregroundColor(Brand.navy)
-                            .background(Brand.mist)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Brand.line))
+                        let fixes = action.id == "MARK_REPAIRED"
+                        Button { onAction(action) } label: {
+                            Label(action.label, systemImage: fixes ? "checkmark.circle.fill" : action.id == "REOPEN" ? "arrow.uturn.backward" : "wrench.adjustable")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .foregroundColor(fixes ? .white : Brand.navy)
+                                .background(fixes ? Brand.ok : Brand.mist)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(fixes ? Color.clear : Brand.line))
+                        }
+                        .buttonStyle(.plain)
                     }
                     Button { onAction(.init(id: "NOTE", label: "Note")) } label: {
                         Label("Photo / note", systemImage: "camera.fill")
@@ -533,7 +536,7 @@ private struct TimelineEntry: View {
     private var color: Color {
         switch update.action {
         case "VERIFY": return Brand.ok
-        case "MARK_REPAIRED": return Brand.linkBlue
+        case "MARK_REPAIRED": return Brand.ok
         case "START_REPAIR": return Brand.warn
         case "REOPEN": return Brand.danger
         case "REPORTED": return Brand.navy
@@ -594,7 +597,7 @@ private struct DefectUpdateSheet: View {
         switch target.action {
         case "VERIFY": return "Fixed correctly?"
         case "REOPEN": return "What still needs work?"
-        case "MARK_REPAIRED": return "Mark repaired"
+        case "MARK_REPAIRED": return "Mark fixed"
         case "START_REPAIR": return "In the shop"
         default: return "Add a note or photos"
         }
@@ -604,7 +607,7 @@ private struct DefectUpdateSheet: View {
         switch target.action {
         case "VERIFY": return "You looked at the repair and it's fixed. Once every defect is checked, the ticket closes."
         case "REOPEN": return "Say what's still wrong and add a photo. It goes back to the shop as open."
-        case "MARK_REPAIRED": return "Had it fixed yourself or at a shop on the road? Say what was done and add a photo of the repair."
+        case "MARK_REPAIRED": return "Say what was done and add a photo of the repair. If it doesn't hold, you can send it back later."
         case "START_REPAIR": return "The truck is with the shop for this one."
         default: return "Anything the shop or dispatch should see. Nothing changes status."
         }
@@ -639,7 +642,7 @@ private struct DefectUpdateSheet: View {
                     MaintenancePhotoStrip(
                         photos: $photos,
                         uploader: uploader,
-                        prompt: target.action == "VERIFY" ? "A photo of the finished repair is good proof." : "Show what you see."
+                        prompt: target.action == "VERIFY" || target.action == "MARK_REPAIRED" ? "A photo of the finished repair is good proof." : "Show what you see."
                     )
                 }
                 .padding(16)
@@ -666,6 +669,7 @@ private struct DefectUpdateSheet: View {
     private var saveLabel: String {
         switch target.action {
         case "VERIFY": return "Yes, Fixed Correctly"
+        case "MARK_REPAIRED": return "Mark Fixed"
         case "REOPEN": return "Send Back to the Shop"
         default: return "Save"
         }
