@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { parseLocationImport } from '#shared/utils/location-import'
 import type { LocationImportIssue } from '#shared/utils/location-import'
 import { toE164 } from '#shared/utils/phone'
+import { normalizeCityState } from '#shared/utils/us-address'
 import { locations } from '../../database/schema'
 import { normalizeAddress } from '../../services/geocoding'
 import { requireAdmin } from '../../utils/session'
@@ -34,7 +35,7 @@ export default defineEventHandler(async (event) => {
   const taken = new Set(existing.map(row => row.name))
 
   const skipped: LocationImportIssue[] = []
-  const fresh = parsed.rows.filter((row) => {
+  const fresh = parsed.rows.map(row => ({ ...row, ...normalizeCityState(row) })).filter((row) => {
     if (!taken.has(row.name.toLowerCase())) return true
     skipped.push({ line: row.line, name: row.name, message: 'Already in your locations.' })
     return false
