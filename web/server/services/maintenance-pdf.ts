@@ -103,7 +103,7 @@ const TICKET_COLOR: Record<TicketStatus, RGB> = { NO_DEFECTS: OK, OPEN: DANGER, 
 
 const PUNCTUATION: Record<string, string> = {
   '‐': '-', '‑': '-', '‒': '-', '–': '-', '—': '-', '―': '-',
-  '‘': '\'', '’': '\'', '“': '"', '”': '"', '…': '...', ' ': ' ',
+  '‘': '\'', '’': '\'', '“': '"', '”': '"', '…': '...', '\u00A0': ' ',
   '•': '-', '→': '->', '−': '-',
 }
 
@@ -111,7 +111,7 @@ const PUNCTUATION: Record<string, string> = {
 export function pdfSafe(text: string | null | undefined): string {
   if (!text) return ''
   return text
-    .replace(/[ ‐-―‘’“”•…→−]/g, ch => PUNCTUATION[ch] ?? ' ')
+    .replace(/[\u00A0‐-―‘’“”•…→−]/g, ch => PUNCTUATION[ch] ?? ' ')
     .replace(/[^\x20-\x7E¡-ÿ\n]/g, '')
     .replace(/[ \t]+/g, ' ')
     .trim()

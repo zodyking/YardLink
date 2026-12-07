@@ -91,7 +91,6 @@ async function submit() {
     submitting.value = false
   }
 }
-
 </script>
 
 <template>
