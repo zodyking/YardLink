@@ -1,0 +1,35 @@
+name: Web check
+
+# Builds the server, runs its tests and lint on every change to web/, so a
+# broken build is caught before Dokploy tries to deploy it.
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/web-check.yml']
+  pull_request:
+    paths: ['web/**', '.github/workflows/web-check.yml']
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      # Older files still have lint errors; shown here, not yet blocking.
+      - name: Lint
+        run: npm run lint
+        continue-on-error: true

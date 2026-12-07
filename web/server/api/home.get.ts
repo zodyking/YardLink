@@ -256,6 +256,5 @@ export default defineEventHandler(async (event) => {
     // TODO(Phase 2): replaced by the real Dexie outbox depth.
     pendingSync: { events: 0, photos: 0 },
     bridgeCrossingTimesEnabled: settings.bridgeCrossingTimesEnabled,
-    trafficCorridorsEnabled: settings.trafficCorridorsEnabled,
   }
 })

@@ -37,7 +37,7 @@ export default defineNuxtConfig({
     },
   },
 
-  css: ['~/assets/css/main.css', 'leaflet/dist/leaflet.css'],
+  css: ['~/assets/css/main.css'],
 
   runtimeConfig: {
     /**
@@ -65,7 +65,6 @@ export default defineNuxtConfig({
     ocrRecModel: '',
     public: {
       appName: 'Yard Link',
-      mapTilesUrl: '',
       mapSatelliteUrl: '',
       geocoderUrl: '',
       /**

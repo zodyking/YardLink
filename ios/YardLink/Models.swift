@@ -214,8 +214,6 @@ struct HomePayload: Decodable {
     let todayTasks: [TodayTask]?
     /// Whether the company has turned on Tools > Bridge Crossing Times.
     let bridgeCrossingTimesEnabled: Bool?
-    /// Whether Tools > Corridor Watches is on and has a Google key to check with.
-    let trafficCorridorsEnabled: Bool?
 }
 
 // MARK: - Messages

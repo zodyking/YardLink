@@ -66,8 +66,8 @@ describe('inspection catalog', () => {
 describe('defect lifecycle', () => {
   it('moves through shop, repair and the driver\'s check', () => {
     expect(nextDefectStatus('OPEN', 'START_REPAIR')).toBe('IN_REPAIR')
-    expect(nextDefectStatus('IN_REPAIR', 'MARK_REPAIRED')).toBe('REPAIRED')
-    expect(nextDefectStatus('OPEN', 'MARK_REPAIRED')).toBe('REPAIRED')
+    expect(nextDefectStatus('IN_REPAIR', 'MARK_REPAIRED')).toBe('VERIFIED')
+    expect(nextDefectStatus('OPEN', 'MARK_REPAIRED')).toBe('VERIFIED')
     expect(nextDefectStatus('REPAIRED', 'VERIFY')).toBe('VERIFIED')
     expect(nextDefectStatus('REPAIRED', 'REOPEN')).toBe('OPEN')
     expect(nextDefectStatus('VERIFIED', 'REOPEN')).toBe('OPEN')
@@ -143,7 +143,7 @@ describe('text export', () => {
     expect(text).toContain('⛔ Steer Axle & Steering: Steer tires · Left steer')
     expect(text).toContain('(1 out of service)')
     expect(text).toContain('NOT safe to operate')
-    expect(text).toContain('Repaired #1: New steer tire')
+    expect(text).toContain('Fixed #1: New steer tire')
     expect(text).not.toContain('REPORTED')
   })
 })

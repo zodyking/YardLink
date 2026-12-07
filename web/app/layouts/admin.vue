@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Admin / dispatcher shell — persistent left nav on desktop, drawer on mobile.
- * Dispatch is the home: a map-first board, then the management records.
+ * Server admin shell: users, server settings and the admin's own account.
+ * Day-to-day work happens in the iPhone app; this is only for running the server.
  */
 import { roleLabel } from '#shared/utils/domain'
 import type { AppIconName } from '~/components/AppIcon.vue'
@@ -10,29 +10,17 @@ const route = useRoute()
 const { user, clear } = useUserSession()
 const { appName } = useRuntimeConfig().public
 const drawerOpen = ref(false)
-const { unread } = useUnreadMessages()
 
 const nav: Array<{
   section: string
-  items: Array<{ to: string, label: string, icon: AppIconName, exact?: boolean, badge?: boolean }>
+  items: Array<{ to: string, label: string, icon: AppIconName, exact?: boolean }>
 }> = [
   {
-    section: 'Operations',
+    section: 'Server',
     items: [
-      { to: '/admin', label: 'Board', icon: 'board', exact: true },
-      { to: '/admin/dispatch', label: 'Dispatch', icon: 'dispatch' },
-      { to: '/messages', label: 'Messages', icon: 'messages', badge: true },
-      { to: '/admin/inventory', label: 'Inventory', icon: 'inventory' },
-      { to: '/admin/drivers', label: 'Drivers', icon: 'drivers' },
-      { to: '/admin/maintenance', label: 'Maintenance', icon: 'wrench' },
-    ],
-  },
-  {
-    section: 'Account',
-    items: [
+      { to: '/admin', label: 'Users', icon: 'drivers', exact: true },
+      { to: '/admin/settings', label: 'Settings', icon: 'company' },
       { to: '/admin/account', label: 'Account', icon: 'account' },
-      { to: '/admin/settings', label: 'Company', icon: 'company' },
-      { to: '/more', label: 'More', icon: 'more' },
     ],
   },
 ]
@@ -42,15 +30,11 @@ function navActive(to: string, exact?: boolean) {
 }
 
 const heading = computed(() => {
-  if (route.path.startsWith('/admin/inventory')) return 'Inventory'
-  if (route.path.startsWith('/containers')) return 'Containers'
-  if (route.path.startsWith('/chassis')) return 'Chassis'
-  if (route.path.startsWith('/locations')) return 'Locations'
   for (const group of nav) {
     const hit = group.items.find(item => navActive(item.to, item.exact))
     if (hit) return hit.label
   }
-  return 'Dispatch'
+  return 'Admin'
 })
 
 watch(() => route.fullPath, () => {
@@ -68,7 +52,7 @@ async function signOut() {
   <div class="a-shell">
     <nav
       class="a-nav a-nav-fixed"
-      aria-label="Dispatcher navigation"
+      aria-label="Admin navigation"
     >
       <div class="brand !items-start px-3 pb-4">
         <b>{{ appName }}</b>
@@ -96,10 +80,6 @@ async function signOut() {
             :name="item.icon"
           />
           {{ item.label }}
-          <span
-            v-if="item.badge && unread"
-            class="nav-badge"
-          >{{ unread > 99 ? '99+' : unread }}</span>
         </NuxtLink>
       </template>
     </nav>
@@ -134,7 +114,6 @@ async function signOut() {
 
       <main
         class="a-main"
-        :class="{ 'a-main-flush': route.path === '/admin' }"
       >
         <slot />
       </main>
@@ -147,7 +126,7 @@ async function signOut() {
     >
       <nav
         class="a-nav"
-        aria-label="Dispatcher navigation"
+        aria-label="Admin navigation"
       >
         <div class="brand !items-start px-3 pb-4">
           <b>{{ appName }}</b>
@@ -174,10 +153,6 @@ async function signOut() {
               :name="item.icon"
             />
             {{ item.label }}
-            <span
-              v-if="item.badge && unread"
-              class="nav-badge"
-            >{{ unread > 99 ? '99+' : unread }}</span>
           </NuxtLink>
         </template>
       </nav>

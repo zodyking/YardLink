@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { formatPhoneInput } from '#shared/utils/phone'
 
+const { appName } = useRuntimeConfig().public
+
 definePageMeta({ layout: 'auth' })
 useHead({ title: 'Create an account' })
 
@@ -89,7 +91,6 @@ async function submit() {
     submitting.value = false
   }
 }
-
 </script>
 
 <template>
@@ -119,7 +120,7 @@ async function submit() {
         <p class="field-hint mt-3">
           {{ approvalRequired
             ? 'After you confirm, a dispatcher approves your account. You can sign in as soon as they do.'
-            : 'After you confirm, you are signed in and ready to go.' }}
+            : 'After you confirm, sign in on the iPhone app with this email and password.' }}
           The email can take a minute. Check your spam folder if you do not see it.
         </p>
         <button
@@ -151,23 +152,20 @@ async function submit() {
           v-else
           class="text-[15px] leading-relaxed"
         >
-          Your account for <b class="break-all">{{ submittedEmail }}</b> is ready. Sign in to get started.
+          Your account for <b class="break-all">{{ submittedEmail }}</b> is ready. Open the {{ appName }} app on your iPhone and sign in with this email and password.
         </p>
 
         <p
           v-if="approvalRequired"
           class="field-hint mt-3"
         >
-          Let your dispatcher know you signed up. Once they approve you, sign in with the email and password you just chose.
+          Let your dispatcher know you signed up. Once they approve you, sign in on the {{ appName }} iPhone app with the email and password you just chose.
         </p>
       </template>
 
-      <NuxtLink
-        to="/login"
-        class="btn-primary-action mt-4"
-      >
-        Go to sign in
-      </NuxtLink>
+      <p class="field-hint mt-4">
+        Everything happens in the iPhone app. This website is only for admins.
+      </p>
     </div>
   </div>
 

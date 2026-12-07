@@ -481,7 +481,6 @@ struct HomeView: View {
             case .tools:
                 ToolsView(
                     bridgeCrossingTimesEnabled: home?.bridgeCrossingTimesEnabled ?? false,
-                    trafficCorridorsEnabled: home?.trafficCorridorsEnabled ?? false,
                     tripContainer: toolsTripContainer
                 )
             case .arrive(let tripId):

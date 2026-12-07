@@ -888,7 +888,7 @@ export const DEFECT_STATUS_LABELS: Record<DefectStatus, string> = {
   OPEN: 'Open',
   IN_REPAIR: 'In the shop',
   REPAIRED: 'Repaired, needs check',
-  VERIFIED: 'Fixed and checked',
+  VERIFIED: 'Fixed',
 }
 
 export const TICKET_STATUSES = ['NO_DEFECTS', 'OPEN', 'IN_REPAIR', 'AWAITING_CHECK', 'CLOSED'] as const
@@ -903,15 +903,18 @@ export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
 }
 
 /**
- * What can happen to a defect. `NOTE` adds a note or photos and leaves the
- * status as it is; `REOPEN` is the driver's "still needs work".
+ * What can happen to a defect. The driver runs their own repairs: "In the
+ * shop", then "Fixed", which closes the defect, or "Still needs work" if a
+ * fix did not hold. `VERIFY` only finishes defects left "Repaired, needs
+ * check" from before drivers marked their own repairs. `NOTE` adds a note or
+ * photos and leaves the status as it is.
  */
 export const DEFECT_ACTIONS = ['START_REPAIR', 'MARK_REPAIRED', 'VERIFY', 'REOPEN', 'NOTE'] as const
 export type DefectAction = (typeof DEFECT_ACTIONS)[number]
 
 export const DEFECT_ACTION_LABELS: Record<DefectAction, string> = {
   START_REPAIR: 'In the shop',
-  MARK_REPAIRED: 'Repaired',
+  MARK_REPAIRED: 'Fixed',
   VERIFY: 'Fixed correctly',
   REOPEN: 'Still needs work',
   NOTE: 'Note',
@@ -926,7 +929,7 @@ const ALLOWED_FROM: Record<Exclude<DefectAction, 'NOTE'>, readonly DefectStatus[
 
 const ACTION_RESULT: Record<Exclude<DefectAction, 'NOTE'>, DefectStatus> = {
   START_REPAIR: 'IN_REPAIR',
-  MARK_REPAIRED: 'REPAIRED',
+  MARK_REPAIRED: 'VERIFIED',
   VERIFY: 'VERIFIED',
   REOPEN: 'OPEN',
 }
