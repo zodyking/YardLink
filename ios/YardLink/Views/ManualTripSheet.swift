@@ -50,7 +50,7 @@ struct ManualTripEntrySheet: View {
     @State private var locations: [LocationListItem] = []
     @State private var locationsLoading = true
     @State private var locationSearch = ""
-    @State private var nearest: NearestLocation?
+    @State private var here: GpsFix?
     @State private var started = false
     @State private var saving = false
     @State private var errorMessage: String?
@@ -304,7 +304,8 @@ struct ManualTripEntrySheet: View {
     @ViewBuilder
     private func locationList(selected: String?, excluding: String?, choose: @escaping (LocationListItem) -> Void) -> some View {
         SearchField(prompt: "Search locations", text: $locationSearch)
-        let options = filteredLocations(excluding: excluding)
+        let choices = filteredLocations(excluding: excluding)
+        let options = choices.items
         if locationsLoading {
             ProgressView().frame(maxWidth: .infinity, minHeight: 100)
         } else if options.isEmpty {
@@ -319,7 +320,7 @@ struct ManualTripEntrySheet: View {
                     title: location.name,
                     detail: location.addressLine,
                     selected: selected == location.id,
-                    highlight: NearestLocation.badge(for: location, nearest: nearest, searching: isSearching)
+                    highlight: NearestLocation.badge(for: location, nearest: choices.nearest)
                 ) {
                     choose(location)
                     advance()
@@ -330,7 +331,7 @@ struct ManualTripEntrySheet: View {
 
     private var isSearching: Bool { !locationSearch.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private func filteredLocations(excluding: String?) -> [LocationListItem] {
+    private func filteredLocations(excluding: String?) -> (items: [LocationListItem], nearest: NearestLocation?) {
         let needle = locationSearch.trimmingCharacters(in: .whitespaces).lowercased()
         let matches = locations.filter { location in
             guard location.id != excluding else { return false }
@@ -339,7 +340,7 @@ struct ManualTripEntrySheet: View {
                 || (location.addressLine1 ?? "").lowercased().contains(needle)
                 || (location.city ?? "").lowercased().contains(needle)
         }
-        return NearestLocation.lifted(matches, nearest: nearest, searching: isSearching)
+        return NearestLocation.lifted(matches, near: here, searching: isSearching)
     }
 
     @ViewBuilder
@@ -507,10 +508,11 @@ struct ManualTripEntrySheet: View {
             }
         }
         guard let api = model.api else { return }
+        async let position = LocationFix.shared.lastKnown()
         do {
             let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
+            here = await position
             locations = list.items.filter { !($0.isUncategorized ?? false) }
-            nearest = NearestLocation.find(in: locations, near: await LocationFix.shared.lastKnown())
         } catch {
             errorMessage = model.handle(error)
         }

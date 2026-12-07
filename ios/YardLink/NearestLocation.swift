@@ -32,19 +32,21 @@ struct NearestLocation: Equatable {
         return best
     }
 
-    /// The list with the nearest location first. Only while nobody is
-    /// searching, so a typed search is never rearranged.
-    static func lifted(_ items: [LocationListItem], nearest: NearestLocation?, searching: Bool) -> [LocationListItem] {
-        guard !searching, let nearest,
-              let index = items.firstIndex(where: { $0.id == nearest.id }), index > 0 else { return items }
+    /// The list with the nearest location first. The nearest is chosen
+    /// from the rows being shown, so a list that leaves a location out (the
+    /// drop-off list leaves out the pickup) still highlights the next closest.
+    /// Only while nobody is searching, so a typed search is never rearranged.
+    static func lifted(_ items: [LocationListItem], near fix: GpsFix?, searching: Bool) -> (items: [LocationListItem], nearest: NearestLocation?) {
+        guard !searching, let nearest = find(in: items, near: fix),
+              let index = items.firstIndex(where: { $0.id == nearest.id }) else { return (items, nil) }
         var copy = items
         copy.insert(copy.remove(at: index), at: 0)
-        return copy
+        return (copy, nearest)
     }
 
-    /// The badge for one row, when that row is the nearest and no search is active.
-    static func badge(for item: LocationListItem, nearest: NearestLocation?, searching: Bool) -> String? {
-        guard !searching, let nearest, nearest.id == item.id else { return nil }
+    /// The badge for one row, when that row is the nearest.
+    static func badge(for item: LocationListItem, nearest: NearestLocation?) -> String? {
+        guard let nearest, nearest.id == item.id else { return nil }
         return nearest.badge
     }
 }

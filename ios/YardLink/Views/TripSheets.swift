@@ -113,24 +113,25 @@ struct LocationPickerSheet: View {
     let onPick: (LocationListItem, APIClient) async throws -> Void
 
     @State private var locations: [LocationListItem] = []
-    @State private var nearest: NearestLocation?
+    @State private var here: GpsFix?
     @State private var search = ""
     @State private var loading = true
     @State private var savingId: String?
     @State private var errorMessage: String?
 
-    private var options: [LocationListItem] {
+    private var choices: (items: [LocationListItem], nearest: NearestLocation?) {
         let pool = locations.filter { $0.id != excludeId }
         let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else {
-            return NearestLocation.lifted(pool, nearest: nearest, searching: false)
+            return NearestLocation.lifted(pool, near: here, searching: false)
         }
-        return pool.filter {
+        return (pool.filter {
             $0.name.lowercased().contains(needle)
                 || ($0.addressLine1 ?? "").lowercased().contains(needle)
                 || ($0.city ?? "").lowercased().contains(needle)
-        }
+        }, nil)
     }
+    private var options: [LocationListItem] { choices.items }
 
     var body: some View {
         NavigationStack {
@@ -146,6 +147,7 @@ struct LocationPickerSheet: View {
                     } else if options.isEmpty {
                         EmptyNote(title: "No locations match", detail: "Pick a yard, terminal or customer.")
                     } else {
+                        let nearest = choices.nearest
                         ForEach(options) { location in
                             OptionRow(
                                 symbol: Words.locationSymbol(location.type),
@@ -153,10 +155,7 @@ struct LocationPickerSheet: View {
                                 detail: location.addressLine,
                                 trailing: savingId == location.id ? "SAVING" : nil,
                                 selected: selectedId == location.id,
-                                highlight: NearestLocation.badge(
-                                    for: location, nearest: nearest,
-                                    searching: !search.trimmingCharacters(in: .whitespaces).isEmpty
-                                )
+                                highlight: NearestLocation.badge(for: location, nearest: nearest)
                             ) { Task { await pick(location) } }
                         }
                     }
@@ -179,10 +178,11 @@ struct LocationPickerSheet: View {
 
     private func load() async {
         guard let api = model.api else { return }
+        async let position = LocationFix.shared.lastKnown()
         do {
             let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
+            here = await position
             locations = list.items.filter { !($0.isUncategorized ?? false) }
-            nearest = NearestLocation.find(in: locations.filter { $0.id != excludeId }, near: await LocationFix.shared.lastKnown())
         } catch {
             errorMessage = model.handle(error)
         }

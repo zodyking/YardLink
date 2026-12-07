@@ -17,6 +17,7 @@ struct MaintenanceTicketView: View {
     @State private var errorMessage: String?
     @State private var acting: ActionTarget?
     @State private var zoneFilter: String?
+    @State private var showingAllHistory = false
 
     @State private var pdf: URL?
     @State private var openingPdf = false
@@ -46,24 +47,20 @@ struct MaintenanceTicketView: View {
             .padding(.bottom, 40)
         }
         .screenBackground()
-        .navigationTitle(detail?.report.number ?? "Ticket")
+        .navigationTitle("Repair Ticket")
         .navigationBarTitleDisplayMode(.inline)
         .lightBar()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { Task { await openPdf() } } label: { Label("View PDF", systemImage: "doc.richtext") }
-                    if MessageComposer.isAvailable {
-                        Button { Task { await openText() } } label: { Label("Send as a Text", systemImage: "message.fill") }
-                    }
+                    Button { acting = ActionTarget(defect: nil, action: "NOTE", label: "Note") } label: { Label("Add a Note or Photo", systemImage: "square.and.pencil") }
                     if let detail {
                         Button { UIPasteboard.general.string = detail.smsText } label: { Label("Copy as Text", systemImage: "doc.on.doc") }
                     }
-                    Button { acting = ActionTarget(defect: nil, action: "NOTE", label: "Note") } label: { Label("Add a Note", systemImage: "square.and.pencil") }
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
+                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("Share and more")
+                .accessibilityLabel("More")
             }
         }
         .quickLookPreview($pdf)
@@ -119,7 +116,7 @@ struct MaintenanceTicketView: View {
                 .clipShape(Capsule())
             }
             HStack(spacing: 8) {
-                if let t = r.tractorNumber { unitChip("truck.box.fill", t) }
+                if let t = r.tractorNumber { unitChip("truck.box.fill", "Truck \(t)") }
                 if let c = r.chassisNumber { unitChip("rectangle.split.3x1.fill", c) }
                 if let b = r.containerNumber { unitChip("shippingbox.fill", b) }
             }
@@ -134,7 +131,7 @@ struct MaintenanceTicketView: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.white.opacity(0.85))
-                    RepairProgressBar(done: checked, total: detail.defects.count, color: Brand.sky)
+                    RepairProgressBar(done: checked, total: detail.defects.count, color: Brand.sky, track: Color.white.opacity(0.18))
                 }
             }
         }
@@ -147,7 +144,13 @@ struct MaintenanceTicketView: View {
 
         Group {
             if !r.safeToOperate && r.active {
-                Banner(kind: .error, title: "Not safe to operate", message: "Don't run this truck until the out-of-service defects are repaired and checked.")
+                Banner(
+                    kind: .error,
+                    title: "Not safe to operate",
+                    message: r.oosCount > 0
+                        ? "Don't run this truck until the out-of-service \(r.oosCount == 1 ? "defect is" : "defects are") repaired and checked."
+                        : "You marked this truck not safe to run. Hold it until the repairs are checked."
+                )
             }
             if r.state == .closed {
                 Banner(kind: .success, title: "Ticket closed", message: "Every repair was checked and fixed correctly.")
@@ -170,7 +173,11 @@ struct MaintenanceTicketView: View {
         if !detail.defects.isEmpty {
             Card {
                 HStack {
-                    Text("Where the defects are").font(.subheadline.weight(.bold)).foregroundColor(Brand.navy)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Where the defects are").font(.subheadline.weight(.bold)).foregroundColor(Brand.navy)
+                        Text(zoneFilter == nil ? "Tap a marker to see just that area." : "Showing one area.")
+                            .font(.caption).foregroundColor(Brand.muted)
+                    }
                     Spacer()
                     if zoneFilter != nil {
                         Button("Show all") { zoneFilter = nil }.font(.caption.weight(.bold))
@@ -180,6 +187,7 @@ struct MaintenanceTicketView: View {
                     marks: marks(detail),
                     selected: zoneFilter,
                     showsContainer: r.containerNumber != nil || detail.defects.contains { $0.zoneId == "k_box" },
+                    defectsOnly: true,
                     onTap: { id in
                         if detail.defects.contains(where: { $0.zoneId == id }) {
                             zoneFilter = zoneFilter == id ? nil : id
@@ -269,10 +277,19 @@ struct MaintenanceTicketView: View {
         }
 
         // History.
+        let newestFirst = Array(detail.updates.reversed())
+        let shown = showingAllHistory ? newestFirst : Array(newestFirst.prefix(3))
         SectionTitle(text: "History")
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(detail.updates.reversed().enumerated()), id: \.element.id) { index, update in
-                TimelineEntry(update: update, isLast: index == detail.updates.count - 1)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, update in
+                TimelineEntry(update: update, isLast: index == shown.count - 1)
+            }
+            if newestFirst.count > 3 {
+                Button(showingAllHistory ? "Show less" : "Show all \(newestFirst.count)") {
+                    withAnimation { showingAllHistory.toggle() }
+                }
+                .font(.footnote.weight(.bold))
+                .padding(.top, 12)
             }
         }
         .padding(14)
@@ -311,8 +328,10 @@ struct MaintenanceTicketView: View {
 
     private func quickTile(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
-            Text(title).font(.caption.weight(.bold))
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(height: 22)
+            Text(title).font(.caption.weight(.bold)).lineLimit(1)
         }
         .foregroundColor(Brand.linkBlue)
         .frame(maxWidth: .infinity, minHeight: 64)

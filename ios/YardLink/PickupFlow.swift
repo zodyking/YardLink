@@ -59,8 +59,8 @@ final class PickupFlow: ObservableObject {
 
     @Published private(set) var locations: [LocationListItem] = []
     @Published private(set) var locationsLoading = true
-    /// The location closest to where the phone last was, pulled to the top.
-    @Published private(set) var nearest: NearestLocation?
+    /// Where the phone was when the lists loaded; ranks the nearest location first.
+    @Published private(set) var here: GpsFix?
     @Published private(set) var inventory: SiteInventory?
     @Published private(set) var inventoryLoading = false
     @Published private(set) var resolution: PoolResolution?
@@ -221,15 +221,17 @@ final class PickupFlow: ObservableObject {
     }
 
     var isSearchingLocations: Bool { !locationSearch.trimmingCharacters(in: .whitespaces).isEmpty }
-    var originOptions: [LocationListItem] {
-        NearestLocation.lifted(Self.filter(locations, by: locationSearch), nearest: nearest, searching: isSearchingLocations)
+    var originChoices: (items: [LocationListItem], nearest: NearestLocation?) {
+        NearestLocation.lifted(Self.filter(locations, by: locationSearch), near: here, searching: isSearchingLocations)
     }
-    var destinationOptions: [LocationListItem] {
+    var destinationChoices: (items: [LocationListItem], nearest: NearestLocation?) {
         NearestLocation.lifted(
             Self.filter(locations.filter { $0.id != originId }, by: locationSearch),
-            nearest: nearest, searching: isSearchingLocations
+            near: here, searching: isSearchingLocations
         )
     }
+    var originOptions: [LocationListItem] { originChoices.items }
+    var destinationOptions: [LocationListItem] { destinationChoices.items }
 
     private static func filter(_ items: [LocationListItem], by search: String) -> [LocationListItem] {
         let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -279,10 +281,11 @@ final class PickupFlow: ObservableObject {
         defer { loading = false }
 
         if !isAttach {
+            async let position = LocationFix.shared.lastKnown()
             do {
                 let list: LocationList = try await api.get("/api/locations", query: ["limit": "200", "lite": "1"])
+                here = await position
                 locations = list.items.filter { !($0.isUncategorized ?? false) }
-                nearest = NearestLocation.find(in: locations, near: await LocationFix.shared.lastKnown())
             } catch {
                 errorMessage = model.handle(error)
             }

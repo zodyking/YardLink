@@ -156,13 +156,14 @@ struct PickupWizardView: View {
                 detail: "Pick a yard, terminal or customer. Your dispatcher adds new locations."
             )
         } else {
-            ForEach(flow.originOptions) { location in
+            let choices = flow.originChoices
+            ForEach(choices.items) { location in
                 OptionRow(
                     symbol: Words.locationSymbol(location.type),
                     title: location.name,
                     detail: locationDetail(location),
                     selected: flow.originId == location.id,
-                    highlight: NearestLocation.badge(for: location, nearest: flow.nearest, searching: flow.isSearchingLocations)
+                    highlight: NearestLocation.badge(for: location, nearest: choices.nearest)
                 ) { Task { await flow.choose(origin: location) } }
             }
         }
@@ -386,13 +387,14 @@ struct PickupWizardView: View {
         if flow.destinationOptions.isEmpty {
             EmptyNote(title: "No locations match", detail: "Pick the yard, terminal or customer you are taking it to.")
         } else {
-            ForEach(flow.destinationOptions) { location in
+            let choices = flow.destinationChoices
+            ForEach(choices.items) { location in
                 OptionRow(
                     symbol: Words.locationSymbol(location.type),
                     title: location.name,
                     detail: location.addressLine,
                     selected: flow.destinationId == location.id,
-                    highlight: NearestLocation.badge(for: location, nearest: flow.nearest, searching: flow.isSearchingLocations)
+                    highlight: NearestLocation.badge(for: location, nearest: choices.nearest)
                 ) { Task { await flow.choose(destination: location) } }
             }
         }

@@ -1,5 +1,5 @@
 import type { PDFFont, PDFImage, PDFPage, RGB } from 'pdf-lib'
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { clip, endPath, PDFDocument, popGraphicsState, pushGraphicsState, rectangle, rgb, StandardFonts } from 'pdf-lib'
 import {
   DEFECT_STATUS_LABELS,
   type DefectStatus,
@@ -160,8 +160,22 @@ function fitSize(text: string, font: PDFFont, size: number, min: number, width: 
   return { text: fit(safe, font, min, width), size: min }
 }
 
+/** Limits what is drawn next to a rectangle, so a photo can be cropped to its frame. */
+function clipRect(x: number, y: number, w: number, h: number) {
+  return [pushGraphicsState(), rectangle(x, y, w, h), clip(), endPath()]
+}
+
+function endClip() {
+  return [popGraphicsState()]
+}
+
 /* ---------- Builder ---------- */
 
+/**
+ * One page in the usual case: a header, the facts, a table of defects with
+ * where each repair stands, small photos, and the driver's signature. A
+ * long report flows onto more pages rather than shrinking the text.
+ */
 export async function buildMaintenancePdf(input: MaintenancePdfInput, loadPhoto: PhotoLoader): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
   pdf.setTitle(`Maintenance Report ${input.report.number}`)
@@ -178,43 +192,40 @@ export async function buildMaintenancePdf(input: MaintenancePdfInput, loadPhoto:
   const tz = input.timeZone
   const when = (iso: string, year = true) => pdfSafe(formatMaintenanceMoment(iso, tz, year))
 
-  /* Photos are embedded once each, whatever page they land on. */
-  const embedded = new Map<string, PDFImage | null>()
   async function image(id: string): Promise<PDFImage | null> {
-    if (embedded.has(id)) return embedded.get(id)!
-    let result: PDFImage | null = null
     try {
       const photo = await loadPhoto(id)
-      if (photo) {
-        if (photo.mimeType === 'image/png') result = await pdf.embedPng(photo.bytes)
-        else if (photo.mimeType === 'image/jpeg' || photo.mimeType === 'image/jpg') result = await pdf.embedJpg(photo.bytes)
-      }
+      if (!photo) return null
+      if (photo.mimeType === 'image/png') return await pdf.embedPng(photo.bytes)
+      if (photo.mimeType === 'image/jpeg' || photo.mimeType === 'image/jpg') return await pdf.embedJpg(photo.bytes)
     }
     catch {
-      result = null
+      return null
     }
-    embedded.set(id, result)
-    return result
+    return null
   }
 
   let page!: PDFPage
   let y = 0
   const pages: PDFPage[] = []
 
-  function newPage(continued: boolean) {
+  function newPage() {
     page = pdf.addPage([PAGE_W, PAGE_H])
     pages.push(page)
-    if (continued) {
-      page.drawRectangle({ x: 0, y: PAGE_H - 34, width: PAGE_W, height: 34, color: NAVY })
-      page.drawText(pdfSafe(`${r.number}  ·  ${r.inspectionTypeLabel}`), { x: MARGIN, y: PAGE_H - 22, size: 10, font: bold, color: WHITE })
-      const right = fit(`${r.driverName} - ${when(r.inspectedAt)}`, font, 9, 260)
-      page.drawText(right, { x: PAGE_W - MARGIN - font.widthOfTextAtSize(right, 9), y: PAGE_H - 22, size: 9, font, color: rgb(0.78, 0.86, 0.94) })
-      y = PAGE_H - 34 - 22
+    if (pages.length > 1) {
+      page.drawRectangle({ x: 0, y: PAGE_H - 30, width: PAGE_W, height: 30, color: NAVY })
+      page.drawText(pdfSafe(`${r.number} - continued`), { x: MARGIN, y: PAGE_H - 19, size: 10, font: bold, color: WHITE })
+      y = PAGE_H - 30 - 18
     }
   }
 
-  function ensure(height: number) {
-    if (y - height < MARGIN + FOOTER_H) newPage(true)
+  /** Starts a new page when `height` more would run into the footer. */
+  function ensure(height: number): boolean {
+    if (y - height < MARGIN + FOOTER_H) {
+      newPage()
+      return true
+    }
+    return false
   }
 
   function text(value: string, x: number, at: number, size: number, f: PDFFont = font, color: RGB = INK) {
@@ -223,338 +234,217 @@ export async function buildMaintenancePdf(input: MaintenancePdfInput, loadPhoto:
   }
 
   function label(value: string, x: number, at: number) {
-    text(value.toUpperCase(), x, at, 6.8, bold, MUTED)
+    text(value.toUpperCase(), x, at, 6.5, bold, MUTED)
   }
 
-  function pill(value: string, x: number, at: number, color: RGB, size = 7.5, solid = false): number {
-    const safe = pdfSafe(value).toUpperCase()
-    const w = bold.widthOfTextAtSize(safe, size) + 12
-    page.drawRectangle({
-      x,
-      y: at - 4,
-      width: w,
-      height: size + 7,
-      color: solid ? color : WHITE,
-      borderColor: color,
-      borderWidth: solid ? 0 : 0.9,
-      opacity: 1,
-    })
-    page.drawText(safe, { x: x + 6, y: at - 0.5, size, font: bold, color: solid ? WHITE : color })
-    return w
+  /** A small colored dot and a word, for severity and status cells. */
+  function dotLabel(value: string, x: number, at: number, color: RGB, width: number) {
+    page.drawCircle({ x: x + 3, y: at + 2.6, size: 2.6, color })
+    const fitted = fitSize(value, bold, 7.5, 6, width - 9)
+    text(fitted.text, x + 9, at, fitted.size, bold, color)
   }
 
-  function sectionTitle(value: string) {
-    ensure(34)
-    y -= 8
-    text(value, MARGIN, y, 12, bold, NAVY)
-    page.drawRectangle({ x: MARGIN, y: y - 6, width: 28, height: 2, color: BLUE })
-    y -= 20
+  newPage()
+
+  /* ---- Header ---- */
+  const headerH = 64
+  page.drawRectangle({ x: 0, y: PAGE_H - headerH, width: PAGE_W, height: headerH, color: NAVY })
+  text(`${r.inspectionTypeLabel} - Maintenance report`.toUpperCase(), MARGIN, PAGE_H - 22, 7.5, bold, SKY)
+  text(r.number, MARGIN, PAGE_H - 46, 22, bold, WHITE)
+
+  const status = TICKET_STATUS_LABELS[r.status] ?? r.status
+  const statusText = pdfSafe(status).toUpperCase()
+  const statusW = bold.widthOfTextAtSize(statusText, 8.5) + 18
+  page.drawRectangle({ x: PAGE_W - MARGIN - statusW, y: PAGE_H - 47, width: statusW, height: 18, color: TICKET_COLOR[r.status] ?? MUTED })
+  text(statusText, PAGE_W - MARGIN - statusW + 9, PAGE_H - 41.5, 8.5, bold, WHITE)
+  const company = [input.companyName, input.usdotNumber ? `USDOT ${input.usdotNumber}` : null].filter(Boolean).join('  -  ')
+  if (company) {
+    const c = fit(company, font, 8, 260)
+    text(c, PAGE_W - MARGIN - font.widthOfTextAtSize(c, 8), PAGE_H - 22, 8, font, rgb(0.78, 0.86, 0.94))
   }
+  y = PAGE_H - headerH - 14
 
-  function check(x: number, at: number, color: RGB) {
-    page.drawLine({ start: { x, y: at + 3.5 }, end: { x: x + 3, y: at + 0.5 }, thickness: 1.6, color })
-    page.drawLine({ start: { x: x + 3, y: at + 0.5 }, end: { x: x + 8.5, y: at + 7.5 }, thickness: 1.6, color })
-  }
-
-  function cross(x: number, at: number, color: RGB) {
-    page.drawLine({ start: { x, y: at }, end: { x: x + 7, y: at + 7 }, thickness: 1.6, color })
-    page.drawLine({ start: { x, y: at + 7 }, end: { x: x + 7, y: at }, thickness: 1.6, color })
-  }
-
-  async function photoGrid(ids: string[]) {
-    const images: PDFImage[] = []
-    for (const id of ids) {
-      const img = await image(id)
-      if (img) images.push(img)
-    }
-    if (!images.length) return
-    const gap = 10
-    const cols = images.length === 1 ? 1 : 2
-    const cellW = cols === 1 ? Math.min(CONTENT_W, 320) : (CONTENT_W - gap) / 2
-    const maxH = cols === 1 ? 240 : 180
-    for (let i = 0; i < images.length; i += cols) {
-      const row = images.slice(i, i + cols)
-      const sizes = row.map((img) => {
-        const scale = Math.min(cellW / img.width, maxH / img.height)
-        return { w: img.width * scale, h: img.height * scale }
-      })
-      const rowH = Math.max(...sizes.map(s => s.h))
-      ensure(rowH + gap)
-      row.forEach((img, j) => {
-        const s = sizes[j]!
-        const cellX = MARGIN + j * (cellW + gap)
-        page.drawRectangle({ x: cellX, y: y - rowH, width: cellW, height: rowH, color: MIST })
-        page.drawImage(img, { x: cellX + (cellW - s.w) / 2, y: y - rowH + (rowH - s.h) / 2, width: s.w, height: s.h })
-        page.drawRectangle({ x: cellX, y: y - rowH, width: cellW, height: rowH, borderColor: LINE, borderWidth: 0.8 })
-      })
-      y -= rowH + gap
-    }
-  }
-
-  /* ============ Page 1: the inspection report ============ */
-
-  newPage(false)
-  const bandH = 92
-  page.drawRectangle({ x: 0, y: PAGE_H - bandH, width: PAGE_W, height: bandH, color: NAVY })
-  page.drawRectangle({ x: 0, y: PAGE_H - bandH, width: PAGE_W, height: 3, color: BLUE })
-  text('DRIVER VEHICLE INSPECTION REPORT', MARGIN, PAGE_H - 30, 8.5, bold, SKY)
-  text(fit(input.companyName || 'Maintenance Report', bold, 19, 330), MARGIN, PAGE_H - 54, 19, bold, WHITE)
-  const sub = [input.usdotNumber ? `USDOT ${input.usdotNumber}` : null, '49 CFR 396.11 / 396.12 / 392.7'].filter(Boolean).join('   ·   ')
-  text(sub, MARGIN, PAGE_H - 72, 8, font, rgb(0.72, 0.82, 0.92))
-
-  const numSize = 22
-  const numW = bold.widthOfTextAtSize(r.number, numSize)
-  text(r.number, PAGE_W - MARGIN - numW, PAGE_H - 50, numSize, bold, WHITE)
-  const ticketLabel = TICKET_STATUS_LABELS[r.status]
-  const tw = bold.widthOfTextAtSize(ticketLabel.toUpperCase(), 7.5) + 12
-  pill(ticketLabel, PAGE_W - MARGIN - tw, PAGE_H - 72, TICKET_COLOR[r.status], 7.5, true)
-
-  y = PAGE_H - bandH - 26
-
-  // Facts grid: 4 columns, 2 rows.
+  /* ---- Facts ---- */
   const facts: Array<[string, string]> = [
-    ['Inspection', r.inspectionTypeLabel],
     ['Date and time', when(r.inspectedAt)],
     ['Driver', r.driverName],
+    ['Truck', r.tractorNumber ?? '-'],
     ['Odometer', r.odometer != null ? `${r.odometer.toLocaleString('en-US')} mi` : '-'],
-    ['Tractor', r.tractorNumber || '-'],
-    ['Chassis', r.chassisNumber || '-'],
-    ['Container', r.containerNumber || '-'],
-    ['Location', r.locationText || '-'],
+    ['Chassis', r.chassisNumber ?? '-'],
+    ['Container', r.containerNumber ?? '-'],
+    ['Location', r.locationText ?? '-'],
+    ['Areas inspected', `${r.zonesChecked.length} of ${INSPECTION_CATALOG.filter(z => z.unit !== 'CONTAINER' || r.containerNumber).length}`],
   ]
   const colW = CONTENT_W / 4
-  page.drawRectangle({ x: MARGIN, y: y - 72, width: CONTENT_W, height: 84, color: WHITE, borderColor: LINE, borderWidth: 0.8 })
-  facts.forEach(([k, v], i) => {
-    const cx = MARGIN + 12 + (i % 4) * colW
-    const cy = y - 4 - Math.floor(i / 4) * 40
-    label(k, cx, cy)
-    const value = fitSize(v, bold, 10.5, 8, colW - 18)
-    text(value.text, cx, cy - 15, value.size, bold, NAVY)
+  const factsH = 62
+  page.drawRectangle({ x: MARGIN, y: y - factsH, width: CONTENT_W, height: factsH, color: MIST })
+  facts.forEach(([name, value], i) => {
+    const cx = MARGIN + 10 + (i % 4) * colW
+    const cy = y - 14 - Math.floor(i / 4) * 27
+    label(name, cx, cy)
+    const v = fitSize(value, bold, 9.5, 7, colW - 16)
+    text(v.text, cx, cy - 12, v.size, bold, NAVY)
   })
-  for (let i = 1; i < 4; i++) {
-    page.drawLine({ start: { x: MARGIN + i * colW, y: y - 66 }, end: { x: MARGIN + i * colW, y: y + 6 }, thickness: 0.5, color: LINE })
-  }
-  page.drawLine({ start: { x: MARGIN + 8, y: y - 28 }, end: { x: MARGIN + CONTENT_W - 8, y: y - 28 }, thickness: 0.5, color: LINE })
-  y -= 96
+  y -= factsH + 12
 
-  // Summary tiles.
-  const total = input.defects.length
-  const oos = input.defects.filter(d => d.severity === 'OOS').length
-  const open = input.defects.filter(d => d.status === 'OPEN' || d.status === 'IN_REPAIR').length
-  const awaiting = input.defects.filter(d => d.status === 'REPAIRED').length
-  const checked = input.defects.filter(d => d.status === 'VERIFIED').length
-  const tiles: Array<[string, number, RGB]> = [
-    ['Defects found', total, total ? NAVY : OK],
-    ['Out of service', oos, oos ? DANGER : MUTED],
-    ['Open / in shop', open, open ? WARN : MUTED],
-    ['Awaiting check', awaiting, awaiting ? BLUE : MUTED],
-    ['Fixed and checked', checked, checked ? OK : MUTED],
+  /* ---- Safety line ---- */
+  const verified = input.defects.filter(d => d.status === 'VERIFIED').length
+  const oos = input.defects.filter(d => d.severity === 'OOS' && d.status !== 'VERIFIED').length
+  const safeNow = r.safeToOperate || (input.defects.length > 0 && verified === input.defects.length)
+  const safeColor = safeNow ? OK : DANGER
+  page.drawRectangle({ x: MARGIN, y: y - 24, width: 4, height: 24, color: safeColor })
+  text(safeNow ? 'Safe to operate' : 'NOT safe to operate', MARGIN + 12, y - 10, 10.5, bold, safeColor)
+  const safeDetail = input.defects.length === 0
+    ? 'No defects found.'
+    : `${verified} of ${input.defects.length} repairs checked by the driver${oos ? ` - ${oos} out-of-service ${oos === 1 ? 'defect' : 'defects'} open` : ''}.`
+  text(safeDetail, MARGIN + 12, y - 21, 8, font, MUTED)
+  y -= 38
+
+  /* ---- Defect table ---- */
+  const cols = [
+    { title: '#', w: 20 },
+    { title: 'Part', w: 140 },
+    { title: 'Problem', w: 146 },
+    { title: 'Severity', w: 62 },
+    { title: 'Status', w: 88 },
+    { title: 'Last update', w: 76 },
   ]
-  const tileGap = 8
-  const tileW = (CONTENT_W - tileGap * 4) / 5
-  tiles.forEach(([k, v, color], i) => {
-    const tx = MARGIN + i * (tileW + tileGap)
-    page.drawRectangle({ x: tx, y: y - 44, width: tileW, height: 50, color: MIST })
-    page.drawRectangle({ x: tx, y: y - 44, width: 3, height: 50, color })
-    text(String(v), tx + 12, y - 20, 18, bold, color)
-    label(k, tx + 12, y - 35)
-  })
-  y -= 66
+  const colX: number[] = []
+  cols.reduce((x, c) => {
+    colX.push(x)
+    return x + c.w
+  }, MARGIN)
 
-  // Certification.
-  const certH = 92
-  const certColor = r.safeToOperate ? OK : DANGER
-  page.drawRectangle({ x: MARGIN, y: y - certH, width: CONTENT_W, height: certH, color: WHITE, borderColor: LINE, borderWidth: 0.8 })
-  page.drawRectangle({ x: MARGIN, y: y - certH, width: 4, height: certH, color: certColor })
-  label('Driver certification', MARGIN + 16, y - 16)
-  const condition = r.safeToOperate ? 'SAFE TO OPERATE' : 'NOT SAFE TO OPERATE'
-  pill(condition, MARGIN + 16, y - 36, certColor, 9, true)
-  const certText = total
-    ? 'I inspected this vehicle and report the defects listed below, which could affect safe operation or result in mechanical breakdown.'
-    : 'I inspected this vehicle and found no defect or deficiency that would affect safe operation or result in mechanical breakdown.'
-  wrap(certText, font, 8, 300).forEach((line, i) => text(line, MARGIN + 16, y - 56 - i * 10, 8, font, INK))
-
-  const sigX = MARGIN + CONTENT_W - 200
-  text(fit(r.signatureName, italic, 17, 190), sigX, y - 50, 17, italic, NAVY)
-  page.drawLine({ start: { x: sigX, y: y - 56 }, end: { x: sigX + 186, y: y - 56 }, thickness: 0.8, color: INK })
-  label('Driver signature (signed in Yard Link)', sigX, y - 67)
-  text(when(r.certifiedAt), sigX, y - 79, 8, font, MUTED)
-  y -= certH + 14
-
-  if (r.notes) {
-    const lines = wrap(r.notes, font, 9, CONTENT_W - 24)
-    const h = 22 + lines.length * 12
-    ensure(h)
-    page.drawRectangle({ x: MARGIN, y: y - h, width: CONTENT_W, height: h, color: MIST })
-    label('Driver notes', MARGIN + 12, y - 13)
-    lines.forEach((line, i) => text(line, MARGIN + 12, y - 27 - i * 12, 9, font, INK))
-    y -= h + 12
+  function tableHeader() {
+    page.drawRectangle({ x: MARGIN, y: y - 16, width: CONTENT_W, height: 16, color: NAVY })
+    cols.forEach((c, i) => text(c.title.toUpperCase(), colX[i]! + 5, y - 11, 6.8, bold, WHITE))
+    y -= 16
   }
 
-  // Areas inspected.
-  sectionTitle('Areas inspected')
-  const zones = INSPECTION_CATALOG.filter(z => z.unit !== 'CONTAINER' || r.containerNumber || r.zonesChecked.includes(z.id))
-  const half = Math.ceil(zones.length / 2)
-  const rowH = 17
-  ensure(half * rowH + 6)
-  const startY = y
-  zones.forEach((zone, i) => {
-    const col = i < half ? 0 : 1
-    const row = i < half ? i : i - half
-    const zx = MARGIN + col * (CONTENT_W / 2 + 6)
-    const zy = startY - row * rowH
-    const zoneDefects = input.defects.filter(d => d.zoneId === zone.id)
-    const walked = r.zonesChecked.includes(zone.id)
-    if (row % 2 === 0) page.drawRectangle({ x: zx - 4, y: zy - 5, width: CONTENT_W / 2 - 6, height: rowH, color: MIST })
-    if (zoneDefects.length) cross(zx + 1, zy - 1, DANGER)
-    else if (walked) check(zx, zy - 1, OK)
-    else page.drawLine({ start: { x: zx + 1, y: zy + 2.5 }, end: { x: zx + 8, y: zy + 2.5 }, thickness: 1.4, color: LINE })
-    text(fit(zone.label, font, 8.8, 170), zx + 16, zy, 8.8, font, walked || zoneDefects.length ? NAVY : MUTED)
-    const status = zoneDefects.length
-      ? `${zoneDefects.length} ${zoneDefects.length === 1 ? 'defect' : 'defects'}`
-      : walked ? 'Satisfactory' : 'Not inspected'
-    const sw = bold.widthOfTextAtSize(status, 7.5)
-    text(status, zx + CONTENT_W / 2 - 16 - sw, zy, 7.5, bold, zoneDefects.length ? DANGER : walked ? OK : MUTED)
-  })
-  y = startY - half * rowH - 10
-
-  // Defects table.
   if (input.defects.length) {
-    sectionTitle('Defects reported')
-    const cols = [
-      { k: '#', w: 22 },
-      { k: 'Part and position', w: 176 },
-      { k: 'Defect', w: 158 },
-      { k: 'Severity', w: 80 },
-      { k: 'Status', w: CONTENT_W - 22 - 176 - 158 - 80 },
-    ]
-    ensure(22)
-    page.drawRectangle({ x: MARGIN, y: y - 6, width: CONTENT_W, height: 18, color: NAVY })
-    let cx = MARGIN + 6
-    for (const c of cols) {
-      text(c.k.toUpperCase(), cx, y, 6.8, bold, WHITE)
-      cx += c.w
-    }
-    y -= 20
-    input.defects.forEach((d, i) => {
-      const part = wrap(`${d.itemLabel}${d.position ? ` - ${d.position}` : ''}`, bold, 8.4, cols[1]!.w - 8)
-      const what = wrap(d.defect, font, 8.4, cols[2]!.w - 8)
-      const lines = Math.max(part.length, what.length, 1)
-      const h = 10 + lines * 10.5 + 10
-      ensure(h)
-      if (i % 2 === 1) page.drawRectangle({ x: MARGIN, y: y - h + 12, width: CONTENT_W, height: h, color: MIST })
-      let x0 = MARGIN + 6
-      text(String(d.number), x0, y - 2, 9, bold, NAVY)
-      x0 += cols[0]!.w
-      text(d.zoneLabel.toUpperCase(), x0, y - 2, 6.3, bold, MUTED)
-      part.forEach((line, j) => text(line, x0, y - 13 - j * 10.5, 8.4, bold, NAVY))
-      x0 += cols[1]!.w
-      what.forEach((line, j) => text(line, x0, y - 2 - j * 10.5, 8.4, font, INK))
-      x0 += cols[2]!.w
-      pill(SEVERITY_LABELS[d.severity], x0, y - 2, SEVERITY_COLOR[d.severity], 6.5)
-      x0 += cols[3]!.w
-      pill(DEFECT_STATUS_LABELS[d.status].replace(', needs check', ''), x0, y - 2, STATUS_COLOR[d.status], 6.5, d.status === 'VERIFIED')
-      y -= h
-    })
-    y -= 6
-  }
+    tableHeader()
+    input.defects.forEach((d, index) => {
+      const part = wrap([d.itemLabel, d.position].filter(Boolean).join(' - '), bold, 8, cols[1]!.w - 10)
+      const zone = fit(d.zoneLabel, font, 7, cols[1]!.w - 10)
+      const problem = wrap(d.defect, font, 8, cols[2]!.w - 10)
+      const note = d.notes ? wrap(`"${pdfSafe(d.notes)}"`, italic, 7.5, cols[2]!.w - 10).slice(0, 3) : []
+      const last = [...input.updates].reverse().find(u => u.defectId === d.id && u.action !== 'REPORTED')
+      const leftLines = part.length + 1
+      const midLines = problem.length + note.length
+      const rowH = Math.max(28, 10 + Math.max(leftLines, midLines) * 10)
 
-  if (input.reportPhotoIds.length) {
-    sectionTitle('Inspection photos')
-    await photoGrid(input.reportPhotoIds)
-  }
+      if (ensure(rowH + 2)) tableHeader()
+      if (index % 2 === 1) page.drawRectangle({ x: MARGIN, y: y - rowH, width: CONTENT_W, height: rowH, color: MIST })
+      page.drawRectangle({ x: MARGIN, y: y - rowH, width: 2.5, height: rowH, color: SEVERITY_COLOR[d.severity] })
 
-  /* ============ Each defect: photos and its own history ============ */
-
-  for (const d of input.defects) {
-    ensure(120)
-    y -= 10
-    page.drawRectangle({ x: MARGIN, y: y - 30, width: CONTENT_W, height: 40, color: MIST })
-    page.drawRectangle({ x: MARGIN, y: y - 30, width: 4, height: 40, color: SEVERITY_COLOR[d.severity] })
-    text(`#${d.number}`, MARGIN + 14, y - 8, 15, bold, NAVY)
-    const head = `${d.zoneLabel}: ${d.itemLabel}${d.position ? ` - ${d.position}` : ''}`
-    const title = fitSize(head, bold, 10.5, 8.5, CONTENT_W - 190)
-    text(title.text, MARGIN + 50, y - 4, title.size, bold, NAVY)
-    text(fit(d.defect, font, 9, CONTENT_W - 190), MARGIN + 50, y - 19, 9, font, INK)
-    const sv = SEVERITY_LABELS[d.severity]
-    const st = DEFECT_STATUS_LABELS[d.status]
-    const stW = bold.widthOfTextAtSize(st.toUpperCase(), 6.8) + 12
-    pill(st, PAGE_W - MARGIN - stW - 10, y - 4, STATUS_COLOR[d.status], 6.8, true)
-    const svW = bold.widthOfTextAtSize(sv.toUpperCase(), 6.8) + 12
-    pill(sv, PAGE_W - MARGIN - svW - 10, y - 20, SEVERITY_COLOR[d.severity], 6.8)
-    y -= 44
-
-    if (d.notes) {
-      const lines = wrap(`"${pdfSafe(d.notes)}"`, italic, 9, CONTENT_W - 10)
-      ensure(lines.length * 12 + 4)
-      lines.forEach((line, i) => text(line, MARGIN + 4, y - i * 12, 9, italic, INK))
-      y -= lines.length * 12 + 6
-    }
-    if (d.reopenCount) {
-      ensure(14)
-      text(`Sent back as "still needs work" ${d.reopenCount} ${d.reopenCount === 1 ? 'time' : 'times'}.`, MARGIN + 4, y, 8.5, bold, DANGER)
-      y -= 14
-    }
-
-    if (d.reportedPhotoIds.length) {
-      ensure(14)
-      label('Damage as reported', MARGIN + 4, y)
-      y -= 10
-      await photoGrid(d.reportedPhotoIds)
-    }
-
-    const history = input.updates.filter(u => u.defectId === d.id)
-    if (history.length) y -= 6
-    for (const u of history) {
-      const lines = u.note ? wrap(u.note, font, 8.6, CONTENT_W - 150) : []
-      ensure(18 + lines.length * 11)
-      page.drawCircle({ x: MARGIN + 8, y: y + 3, size: 3, color: STATUS_COLOR[(u.action === 'VERIFY' ? 'VERIFIED' : u.action === 'MARK_REPAIRED' ? 'REPAIRED' : u.action === 'START_REPAIR' ? 'IN_REPAIR' : 'OPEN') as DefectStatus] })
-      text(u.actionLabel, MARGIN + 18, y, 8.8, bold, NAVY)
-      const who = `${u.actorName}${u.actorRole === 'ADMIN' ? ' (dispatch)' : ''} - ${when(u.createdAt, false)}`
-      text(fit(who, font, 8, 230), MARGIN + 110, y, 8, font, MUTED)
-      y -= 12
-      lines.forEach((line, i) => text(line, MARGIN + 110, y - i * 11, 8.6, font, INK))
-      y -= lines.length * 11 + 4
-      if (u.photoIds.length) {
-        await photoGrid(u.photoIds)
-        y -= 6
+      const top = y - 12
+      text(String(d.number), colX[0]! + 6, top, 9, bold, NAVY)
+      part.forEach((line, i) => text(line, colX[1]! + 5, top - i * 10, 8, bold, NAVY))
+      text(zone, colX[1]! + 5, top - part.length * 10, 7, font, MUTED)
+      problem.forEach((line, i) => text(line, colX[2]! + 5, top - i * 10, 8, font, INK))
+      note.forEach((line, i) => text(line, colX[2]! + 5, top - (problem.length + i) * 10, 7.5, italic, MUTED))
+      dotLabel(SEVERITY_LABELS[d.severity], colX[3]! + 5, top, SEVERITY_COLOR[d.severity], cols[3]!.w - 6)
+      dotLabel(DEFECT_STATUS_LABELS[d.status], colX[4]! + 5, top, STATUS_COLOR[d.status], cols[4]!.w - 6)
+      if (d.reopenCount > 0) text(`Sent back ${d.reopenCount}x`, colX[4]! + 14, top - 10, 6.8, font, DANGER)
+      if (last) {
+        text(fit(last.actionLabel, bold, 7.5, cols[5]!.w - 8), colX[5]! + 5, top, 7.5, bold, NAVY)
+        text(fit(when(last.createdAt, false), font, 7, cols[5]!.w - 8), colX[5]! + 5, top - 10, 7, font, MUTED)
       }
+      else {
+        text('Reported', colX[5]! + 5, top, 7.5, bold, NAVY)
+        text(fit(when(r.inspectedAt, false), font, 7, cols[5]!.w - 8), colX[5]! + 5, top - 10, 7, font, MUTED)
+      }
+      y -= rowH
+      page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_W - MARGIN, y }, thickness: 0.4, color: LINE })
+    })
+    y -= 14
+  }
+  else {
+    page.drawRectangle({ x: MARGIN, y: y - 34, width: CONTENT_W, height: 34, color: WHITE, borderColor: OK, borderWidth: 0.9 })
+    text('No defects found', MARGIN + 12, y - 15, 10, bold, OK)
+    text('Every area inspected is in good order.', MARGIN + 12, y - 27, 8, font, MUTED)
+    y -= 48
+  }
+
+  /* ---- Notes ---- */
+  if (r.notes) {
+    const lines = wrap(r.notes, font, 8.5, CONTENT_W - 20).slice(0, 4)
+    ensure(22 + lines.length * 11)
+    label('Driver notes', MARGIN, y)
+    lines.forEach((line, i) => text(line, MARGIN, y - 12 - i * 11, 8.5, font, INK))
+    y -= 20 + lines.length * 11
+  }
+
+  /* ---- Photos ---- */
+  const photoRefs: Array<{ id: string, caption: string }> = []
+  for (const d of input.defects) {
+    d.reportedPhotoIds.forEach(id => photoRefs.push({ id, caption: `#${d.number}` }))
+    input.updates
+      .filter(u => u.defectId === d.id && u.action !== 'REPORTED')
+      .forEach(u => u.photoIds.forEach(id => photoRefs.push({ id, caption: `#${d.number} ${u.actionLabel}` })))
+  }
+  input.reportPhotoIds.forEach(id => photoRefs.push({ id, caption: 'Unit' }))
+  if (photoRefs.length) {
+    const thumbW = 80
+    const thumbH = 60
+    const gap = 10.4
+    const perRow = Math.floor((CONTENT_W + gap) / (thumbW + gap))
+    const refs = photoRefs.slice(0, perRow * 2)
+    ensure(14 + thumbH + 14)
+    label(photoRefs.length > refs.length ? `Photos (first ${refs.length} of ${photoRefs.length})` : 'Photos', MARGIN, y)
+    y -= 8
+    for (let i = 0; i < refs.length; i++) {
+      if (i % perRow === 0) {
+        if (i > 0) y -= thumbH + 16
+        ensure(thumbH + 14)
+      }
+      const x = MARGIN + (i % perRow) * (thumbW + gap)
+      const img = await image(refs[i]!.id)
+      page.drawRectangle({ x, y: y - thumbH, width: thumbW, height: thumbH, color: MIST })
+      if (img) {
+        const scale = Math.max(thumbW / img.width, thumbH / img.height)
+        const w = img.width * scale
+        const h = img.height * scale
+        // Crop to the frame by drawing inside a clipped area.
+        page.pushOperators(...clipRect(x, y - thumbH, thumbW, thumbH))
+        page.drawImage(img, { x: x + (thumbW - w) / 2, y: y - thumbH + (thumbH - h) / 2, width: w, height: h })
+        page.pushOperators(...endClip())
+      }
+      text(fit(refs[i]!.caption, bold, 6.8, thumbW), x, y - thumbH - 9, 6.8, bold, MUTED)
     }
-    y -= 4
+    y -= thumbH + 24
   }
 
-  /* ============ Ticket timeline and repair certification ============ */
+  /* ---- Signatures ---- */
+  ensure(64)
+  const half = (CONTENT_W - 16) / 2
+  page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_W - MARGIN, y }, thickness: 0.5, color: LINE })
+  y -= 14
+  label('Driver certification - 49 CFR 396.11', MARGIN, y)
+  const driverLine = input.defects.length
+    ? (r.safeToOperate ? 'Defects listed; certified safe to operate.' : 'Defects listed; certified NOT safe to operate.')
+    : 'No defects that would affect safe operation.'
+  text(driverLine, MARGIN, y - 11, 7.5, font, INK)
+  text(r.signatureName, MARGIN, y - 30, 14, italic, NAVY)
+  text(when(r.certifiedAt), MARGIN, y - 42, 7, font, MUTED)
 
-  sectionTitle('Ticket history')
-  for (const u of input.updates) {
-    const subject = u.defectNumber != null ? `#${u.defectNumber} ${u.actionLabel}` : u.actionLabel
-    const lines = u.note ? wrap(u.note, font, 8.4, CONTENT_W - 252 - 122) : []
-    const h = Math.max(16, 6 + Math.max(1, lines.length) * 11)
-    ensure(h)
-    text(when(u.createdAt), MARGIN, y, 8, font, MUTED)
-    text(fit(subject, bold, 8.6, 120), MARGIN + 130, y, 8.6, bold, NAVY)
-    text(fit(`${u.actorName}${u.actorRole === 'ADMIN' ? ' (dispatch)' : ''}`, font, 8, 110), PAGE_W - MARGIN - 110, y, 8, font, INK)
-    lines.forEach((line, i) => text(line, MARGIN + 252, y - i * 11, 8.4, font, INK))
-    page.drawLine({ start: { x: MARGIN, y: y - h + 9 }, end: { x: PAGE_W - MARGIN, y: y - h + 9 }, thickness: 0.4, color: LINE })
-    y -= h
+  const rx = MARGIN + half + 16
+  label('Repairs', rx, y)
+  if (!input.defects.length) {
+    text('No repairs needed.', rx, y - 11, 7.5, font, INK)
   }
-
-  if (input.defects.length) {
-    ensure(70)
-    y -= 12
-    const verified = input.defects.every(d => d.status === 'VERIFIED')
-    const boxH = 56
-    page.drawRectangle({ x: MARGIN, y: y - boxH, width: CONTENT_W, height: boxH, color: WHITE, borderColor: verified ? OK : LINE, borderWidth: verified ? 1.2 : 0.8 })
-    label('Repair certification', MARGIN + 12, y - 14)
-    const certLine = verified
-      ? `Every defect on this report was repaired and checked by the driver${r.closedAt ? ` (closed ${when(r.closedAt)})` : ''}.`
-      : 'Repairs are not complete. This vehicle must not be dispatched with an open out-of-service defect.'
-    wrap(certLine, bold, 9, CONTENT_W - 24).forEach((line, i) => text(line, MARGIN + 12, y - 30 - i * 12, 9, bold, verified ? OK : DANGER))
-    y -= boxH + 8
+  else if (verified === input.defects.length) {
+    text('All repairs made and checked by the driver.', rx, y - 11, 7.5, bold, OK)
+    if (r.closedAt) text(`Closed ${when(r.closedAt)}`, rx, y - 42, 7, font, MUTED)
   }
+  else {
+    wrap(`${input.defects.length - verified} of ${input.defects.length} repairs still open. Do not dispatch with an open out-of-service defect.`, font, 7.5, half)
+      .slice(0, 2)
+      .forEach((line, i) => text(line, rx, y - 11 - i * 9.5, 7.5, font, DANGER))
+  }
+  y -= 50
 
-  /* ============ Footers ============ */
-
+  /* ---- Footers ---- */
   const generated = when(new Date().toISOString())
   pages.forEach((p, i) => {
     p.drawLine({ start: { x: MARGIN, y: MARGIN + 6 }, end: { x: PAGE_W - MARGIN, y: MARGIN + 6 }, thickness: 0.5, color: LINE })
