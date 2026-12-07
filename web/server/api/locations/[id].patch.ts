@@ -7,6 +7,7 @@ import { placeSite } from '../../services/site-placement'
 import { LOCATION_TYPES } from '#shared/utils/domain'
 import { isValidPhone, toE164 } from '#shared/utils/phone'
 import { isPlacedPin } from '#shared/utils/geo'
+import { normalizeCityState } from '#shared/utils/us-address'
 
 const usPhone = z.string().trim().max(40).nullish().refine(
   value => !value || isValidPhone(value),
@@ -50,10 +51,16 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 409, statusMessage: 'Uncategorized cannot be renamed.' })
   }
 
+  const touchesPlace = body.city !== undefined || body.state !== undefined || body.postalCode !== undefined
+  const place = normalizeCityState({
+    city: body.city !== undefined ? body.city : location!.city,
+    state: body.state !== undefined ? body.state : location!.state,
+    postalCode: body.postalCode !== undefined ? body.postalCode : location!.postalCode,
+  })
   const nextAddress = {
     addressLine1: body.addressLine1 ?? location!.addressLine1,
-    city: body.city ?? location!.city,
-    state: body.state ?? location!.state,
+    city: touchesPlace ? place.city : location!.city,
+    state: touchesPlace ? place.state : location!.state,
     postalCode: body.postalCode ?? location!.postalCode,
   }
 
@@ -72,8 +79,8 @@ export default defineEventHandler(async (event) => {
       ...(body.name ? { name: body.name } : {}),
       ...(body.type ? { type: body.type } : {}),
       ...(body.addressLine1 !== undefined ? { addressLine1: body.addressLine1 ?? null } : {}),
-      ...(body.city !== undefined ? { city: body.city ?? null } : {}),
-      ...(body.state !== undefined ? { state: body.state ?? null } : {}),
+      // Any change to the city, state or ZIP saves the tidied city and state.
+      ...(touchesPlace ? { city: place.city, state: place.state } : {}),
       ...(body.postalCode !== undefined ? { postalCode: body.postalCode ?? null } : {}),
       ...(found ? { latitude: String(found.latitude), longitude: String(found.longitude) } : {}),
       ...(body.latitude !== undefined ? { latitude: body.latitude == null ? null : String(body.latitude) } : {}),

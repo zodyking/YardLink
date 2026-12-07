@@ -89,6 +89,65 @@ export function nycBorough(value: string | null | undefined): string | null {
 }
 
 /**
+ * What goes in the city field for a borough. Manhattan's mailing city is
+ * "New York"; the other four use the borough name.
+ */
+export function boroughMailingCity(borough: string | null | undefined): string | null {
+  if (!borough) return null
+  return borough === 'Manhattan' ? 'New York' : borough
+}
+
+/**
+ * The borough for a New York City ZIP code, or null outside the city. ZIP
+ * codes follow the boroughs closely enough to trust when the map data
+ * doesn't name one: 100-102 Manhattan, 103 Staten Island, 104 Bronx,
+ * 112 Brooklyn, and Queens across 111, 113, 114, 11004-5 and 11690s
+ * (the rest of 110 and 115-119 are Long Island).
+ */
+export function nycBoroughFromZip(postalCode: string | null | undefined): string | null {
+  const digits = String(postalCode ?? '').replace(/\D/g, '').slice(0, 5)
+  if (digits.length < 5) return null
+  const prefix = Number(digits.slice(0, 3))
+  if (prefix >= 100 && prefix <= 102) return 'Manhattan'
+  if (prefix === 103) return 'Staten Island'
+  if (prefix === 104) return 'Bronx'
+  if (prefix === 112) return 'Brooklyn'
+  if (prefix === 111 || prefix === 113 || prefix === 114) return 'Queens'
+  if (digits === '11004' || digits === '11005' || digits.startsWith('1169')) return 'Queens'
+  return null
+}
+
+/**
+ * City and state the way a New York driver writes them: the borough inside
+ * the five boroughs ("New York" for Manhattan, the standard), and a
+ * two-letter state. Used whenever
+ * a location is saved, so it doesn't matter where the address came from.
+ * A "New York" city that can't be placed in a borough (no ZIP) is kept.
+ */
+export function normalizeCityState(input: {
+  city?: string | null
+  state?: string | null
+  postalCode?: string | null
+}): { city: string | null, state: string | null } {
+  const rawCity = input.city?.trim() || null
+  const state = locationStateCode(input) ?? (input.state?.trim() || null)
+  if (state !== 'NY') return { city: rawCity, state }
+  const fromZip = nycBoroughFromZip(input.postalCode)
+  const named = nycBorough(rawCity)
+  if (named) return { city: boroughMailingCity(named), state }
+  if (fromZip && (!rawCity || isNewYorkCityLabel(rawCity))) return { city: boroughMailingCity(fromZip), state }
+  return { city: rawCity, state }
+}
+
+/**
+ * True when a stored "New York, NY" can't be told apart from the other
+ * boroughs: no ZIP to say it is Manhattan.
+ */
+export function isUnplacedNewYorkCity(city: string | null | undefined, state: string | null | undefined, postalCode: string | null | undefined): boolean {
+  return isNewYorkCityLabel(city) && usStateCode(state) === 'NY' && !nycBoroughFromZip(postalCode)
+}
+
+/**
  * City/locality for a US address. Inside New York City this is the borough,
  * never the generic “New York” city name.
  */
@@ -99,14 +158,17 @@ export function localityFromPhoton(parts: PhotonAddressParts): string | null {
     || nycBorough(city)
     || nycBorough(parts.district)
     || nycBorough(parts.locality)
-    || nycBorough(parts.county),
+    || nycBorough(parts.county)
+    || nycBoroughFromZip(parts.postcode),
   )
   if (inNewYorkCity) {
-    return nycBorough(parts.district)
+    return boroughMailingCity(
+      nycBorough(parts.district)
       || nycBorough(parts.locality)
       || nycBorough(parts.county)
       || nycBorough(city)
-      || city
+      || nycBoroughFromZip(parts.postcode),
+    ) || city
   }
   return city || parts.district?.trim() || parts.county?.trim() || null
 }

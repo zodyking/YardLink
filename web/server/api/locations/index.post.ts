@@ -6,6 +6,7 @@ import { requireAuth } from '../../utils/session'
 import { LOCATION_TYPES } from '#shared/utils/domain'
 import { isValidPhone, toE164 } from '#shared/utils/phone'
 import { autoSiteRadius, isPlacedPin } from '#shared/utils/geo'
+import { normalizeCityState } from '#shared/utils/us-address'
 
 const usPhone = z.string().trim().max(40).nullish().refine(
   value => !value || isValidPhone(value),
@@ -42,6 +43,8 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedJson(event, schema)
   const db = useDb()
 
+  // Borough instead of "New York" inside the city, and a two-letter state.
+  Object.assign(body, normalizeCityState(body))
   const normalizedAddress = normalizeAddress(body)
 
   // The address puts the pin down and sizes the circle; nothing waits on a save.
