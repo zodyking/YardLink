@@ -142,9 +142,9 @@ struct HomeView: View {
             )
             .confirmPrompt(
                 "Start this as a swap?",
-                message: "This links the next load to the empty you're dropping here, and marks both trips as a swap in history. If you're not hooking up and driving off right now, start a plain new pickup instead once you've arrived.",
+                message: "This links the next load to the empty you're dropping here, and marks both trips as a swap in history. If you're not hooking up and driving off right now, begin a plain new trip instead once you've arrived.",
                 isPresented: Binding(get: { pendingSwap != nil }, set: { if !$0 { pendingSwap = nil } }),
-                cancelLabel: "Just a New Pickup",
+                cancelLabel: "Just Begin a New Trip",
                 actions: [.primary("Yes, Pair With This Drop-off") {
                     if let pendingSwap { pickup = PickupLaunch(mode: pendingSwap) }
                     pendingSwap = nil
@@ -210,7 +210,7 @@ struct HomeView: View {
                     Text("No active trip")
                         .font(.system(size: 24, weight: .bold, design: .monospaced))
                         .foregroundColor(Brand.navy)
-                    Text("Start a pickup to put a container on this card.")
+                    Text("Begin a new trip to put a container on this card.")
                         .font(.subheadline)
                         .foregroundColor(Brand.muted)
                         .multilineTextAlignment(.center)
@@ -596,7 +596,7 @@ struct HomeView: View {
     }
 
     private func nextStep(_ home: HomePayload) -> (label: String, action: NextAction) {
-        guard let active = home.active else { return ("New Pickup", .newPickup) }
+        guard let active = home.active else { return ("Begin New Trip", .newPickup) }
         let label = active.primaryAction?.label ?? "Open Trip"
         if let api = active.primaryAction?.api, !api.isEmpty { return (label, .step(api: api)) }
         let target = URLComponents(string: active.primaryAction?.to ?? "")

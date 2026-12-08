@@ -947,6 +947,8 @@ struct ArriveView: View {
     /// Same field the web app sends: for a container, true leaves the chassis
     /// under the box; for a bare chassis, true keeps it assigned to the driver.
     @State private var retainChassis: Bool?
+    /// Stop here but keep everything on the truck; the next leg starts from here.
+    @State private var intermediateStop = false
     @State private var notes = ""
     @State private var submitting = false
     @State private var errorMessage: String?
@@ -956,12 +958,13 @@ struct ArriveView: View {
     private var hasChassis: Bool { detail.trip.chassisId != nil }
     private var isBare: Bool { detail.trip.isBareChassis }
     private var canArrive: Bool {
-        detail.destination?.id != nil && !submitting && (!hasChassis || retainChassis != nil)
+        detail.destination?.id != nil && !submitting && (intermediateStop || !hasChassis || retainChassis != nil)
     }
 
     private var isBobtail: Bool { detail.trip.isBobtail }
 
     private var placeSentence: String {
+        if intermediateStop { return "Everything stays on your truck. This leg ends and the next one starts from here." }
         if isBobtail { return "The bobtail ends here." }
         if isBare { return "This trip ends here." }
         if detail.trip.swapPairTripId != nil && !(detail.trip.isLoaded ?? false) {
@@ -981,8 +984,22 @@ struct ArriveView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
+                    if !isBobtail {
+                        SectionTitle(text: "What happens here?")
+                        choice(
+                            title: "Drop off",
+                            detail: "Leave equipment here and end the trip.",
+                            selected: !intermediateStop
+                        ) { intermediateStop = false }
+                        choice(
+                            title: "Intermediate stop",
+                            detail: "Keep the container and chassis and start the next leg from here. Nothing is closed out.",
+                            selected: intermediateStop
+                        ) { intermediateStop = true }
+                    }
+
                     Card {
-                        Text(isBobtail ? "Finishing at" : "Dropping off at")
+                        Text(isBobtail ? "Finishing at" : (intermediateStop ? "Stopping at" : "Dropping off at"))
                             .font(.footnote)
                             .foregroundColor(Brand.muted)
                         Text(detail.destination?.name ?? "No drop-off set")
@@ -999,7 +1016,7 @@ struct ArriveView: View {
                             .foregroundColor(Brand.navy)
                     }
 
-                    if hasChassis {
+                    if hasChassis && !intermediateStop {
                         SectionTitle(text: isBare ? "This chassis" : "Chassis")
                         choice(
                             title: isBare ? "Keep with you" : "Drop container + chassis",
@@ -1021,7 +1038,7 @@ struct ArriveView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Brand.line))
 
-                    Button(submitting ? "Recording…" : (isBobtail ? "Finish Trip" : "Drop Off")) { Task { await arrive() } }
+                    Button(submitting ? "Recording…" : (isBobtail ? "Finish Trip" : (intermediateStop ? "Start Next Leg" : "Drop Off"))) { Task { await arrive() } }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(!canArrive)
                 }
@@ -1067,6 +1084,7 @@ struct ArriveView: View {
         let eventId: String
         let destinationLocationId: String
         let retainChassis: Bool
+        let intermediateStop: Bool
         let notes: String?
         let gps: GpsFix?
     }
@@ -1083,7 +1101,8 @@ struct ArriveView: View {
                 body: ArriveBody(
                     eventId: eventId,
                     destinationLocationId: destinationId,
-                    retainChassis: retainChassis == true,
+                    retainChassis: intermediateStop || retainChassis == true,
+                    intermediateStop: intermediateStop,
                     notes: trimmed.isEmpty ? nil : trimmed,
                     gps: await LocationFix.shared.current()
                 )
