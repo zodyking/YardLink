@@ -168,7 +168,7 @@ final class PickupFlow: ObservableObject {
 
     var title: String {
         switch step {
-        case .kind: return "New Pickup"
+        case .kind: return "Begin New Trip"
         case .location: return "Pickup Location"
         case .inventory:
             if isSwap { return "Which Load?" }

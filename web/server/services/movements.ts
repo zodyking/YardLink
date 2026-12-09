@@ -967,6 +967,12 @@ export interface CompleteDropoffInput {
   isFinalRelease?: boolean
   notes?: string | null
   gps?: { latitude: number, longitude: number, accuracyMeters?: number } | null
+  /**
+   * An in-between stop: the driver stops here but keeps everything on the
+   * truck. Ends this leg and opens the next one with the same container and
+   * chassis. Nothing is dropped or released and no duty cycle closes.
+   */
+  intermediateStop?: boolean
 }
 
 /**
@@ -988,6 +994,10 @@ export async function completeDropoff(
 
     if (!(['IN_TRANSIT', 'DROPOFF_IN_PROGRESS'] as string[]).includes(trip.status)) {
       throw createError({ statusCode: 409, statusMessage: 'This movement is not in transit.' })
+    }
+
+    if (input.intermediateStop) {
+      return completeIntermediateStop(tx, auth, trip, input)
     }
 
     if (!trip.containerId) {
@@ -1142,6 +1152,119 @@ export async function completeDropoff(
       followOnTrip,
     }
   })
+}
+
+/**
+ * Stop and keep going. The leg ends at the stop on paper (so trips and time
+ * cards show the stop), and the next leg opens at once from the same place
+ * with the same container and chassis. Only ARRIVED and DEPARTED are
+ * recorded, which never open or close a duty cycle, so the equipment's
+ * history runs straight through the stop.
+ */
+async function completeIntermediateStop(
+  tx: DbExecutor,
+  auth: AuthContext & { driverId: string },
+  trip: Trip,
+  input: CompleteDropoffInput,
+): Promise<{ trip: Trip, container: Container | null, replayed: boolean, followOnTrip: Trip }> {
+  const now = new Date()
+  const stopId = input.destinationLocationId
+  await loadLocation(tx, auth.companyId, stopId)
+
+  await recordEvent(tx, {
+    id: input.eventId,
+    companyId: auth.companyId,
+    containerId: trip.containerId,
+    eventType: 'ARRIVED',
+    occurredAt: now,
+    actorUserId: auth.userId,
+    actorDriverId: auth.driverId,
+    tripId: trip.id,
+    locationId: stopId,
+    chassisId: trip.chassisId,
+    gps: input.gps,
+    payload: { intermediateStop: true },
+    notes: input.notes ?? null,
+  })
+
+  // The old leg must stop being live before the next one claims the box.
+  const [updatedTrip] = await tx
+    .update(trips)
+    .set({
+      status: 'COMPLETED',
+      destinationLocationId: stopId,
+      arrivedAt: trip.arrivedAt ?? now,
+      droppedOffAt: now,
+      completedAt: now,
+      driverNotes: input.notes ?? trip.driverNotes,
+      updatedAt: now,
+      version: sql`${trips.version} + 1`,
+    })
+    .where(eq(trips.id, trip.id))
+    .returning()
+
+  const reference = await nextTripReference(tx, auth.companyId)
+  const [nextLeg] = await tx
+    .insert(trips)
+    .values({
+      companyId: auth.companyId,
+      reference,
+      driverId: auth.driverId,
+      truckId: trip.truckId,
+      containerId: trip.containerId,
+      chassisId: trip.chassisId,
+      kind: trip.kind,
+      originLocationId: stopId,
+      destinationLocationId: null,
+      status: 'IN_TRANSIT',
+      isLoaded: trip.isLoaded,
+      sealNumber: trip.sealNumber,
+      customer: trip.customer,
+      steamshipLine: trip.steamshipLine,
+      referenceNumbers: trip.referenceNumbers,
+      dutyCycleId: trip.dutyCycleId,
+      pickedUpAt: now,
+    })
+    .returning()
+  if (!nextLeg) {
+    throw createError({ statusCode: 500, statusMessage: 'Could not start the next leg.' })
+  }
+
+  await recordEvent(
+    tx,
+    {
+      id: crypto.randomUUID(),
+      companyId: auth.companyId,
+      containerId: trip.containerId,
+      eventType: 'DEPARTED',
+      occurredAt: now,
+      actorUserId: auth.userId,
+      actorDriverId: auth.driverId,
+      tripId: nextLeg.id,
+      locationId: stopId,
+      chassisId: trip.chassisId,
+      payload: { intermediateStop: true, previousTripId: trip.id },
+    },
+    trip.containerId
+      ? {
+          currentDriverId: auth.driverId,
+          currentLocationId: null,
+          activeMovementId: nextLeg.id,
+          currentChassisId: trip.chassisId,
+        }
+      : undefined,
+  )
+
+  await tx
+    .update(drivers)
+    .set({ status: 'ON_TRIP', updatedAt: now })
+    .where(eq(drivers.id, auth.driverId))
+
+  const container = trip.containerId
+    ? (await tx.select().from(containers).where(eq(containers.id, trip.containerId)).limit(1))[0] ?? null
+    : null
+
+  return { trip: updatedTrip!, container, replayed: false, followOnTrip: nextLeg }
 }
 
 async function completeBareChassisDropoff(

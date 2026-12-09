@@ -11,6 +11,8 @@ const schema = z.object({
   retainChassis: z.boolean().default(false),
   isFinalRelease: z.boolean().optional(),
   notes: z.string().trim().max(2000).nullish(),
+  /** Stop here but keep the equipment: ends this leg and starts the next. */
+  intermediateStop: z.boolean().default(false),
   gps: z.object({
     latitude: z.number(),
     longitude: z.number(),
@@ -39,7 +41,7 @@ export default defineEventHandler(async (event) => {
       driverId: auth.driverId,
       tripId: result.trip.id,
       workDate,
-      kinds: ['DROPOFF', 'LOAD', 'EMPTY', 'WORK', 'NOTE'],
+      kinds: body.intermediateStop ? ['LOAD', 'EMPTY', 'WORK', 'NOTE'] : ['DROPOFF', 'LOAD', 'EMPTY', 'WORK', 'NOTE'],
     })
   })
   afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, at))
