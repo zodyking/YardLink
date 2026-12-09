@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { Database, DbExecutor } from '../utils/db'
 import {
   chassis as chassisTable,
@@ -474,7 +474,22 @@ export async function confirmPickup(
     }
 
     const [parked] = await tx.select().from(containers).where(eq(containers.id, trip.containerId)).limit(1)
-    const chassisId = input.chassisId || trip.chassisId || parked?.currentChassisId || null
+    // A box parked on its chassis travels with it. The container's own link
+    // is checked first, then the chassis side of the same pairing.
+    let linkedChassisId = parked?.currentChassisId ?? null
+    if (!linkedChassisId) {
+      const [underBox] = await tx
+        .select({ id: chassisTable.id })
+        .from(chassisTable)
+        .where(and(
+          eq(chassisTable.companyId, auth.companyId),
+          eq(chassisTable.currentContainerId, trip.containerId),
+          isNull(chassisTable.deletedAt),
+        ))
+        .limit(1)
+      linkedChassisId = underBox?.id ?? null
+    }
+    const chassisId = input.chassisId || trip.chassisId || linkedChassisId || null
     const isLoaded = Boolean(trip.swapPairTripId) || input.isLoaded
 
     if (chassisId) {
@@ -527,7 +542,7 @@ export async function confirmPickup(
     if (chassisId) {
       await tx
         .update(chassisTable)
-        .set({ currentContainerId: trip.containerId, status: 'IN_USE', updatedAt: now })
+        .set({ currentContainerId: trip.containerId, currentLocationId: null, status: 'IN_USE', updatedAt: now })
         .where(and(eq(chassisTable.id, chassisId), eq(chassisTable.companyId, auth.companyId)))
     }
 
@@ -1075,6 +1090,19 @@ export async function completeDropoff(
           .where(and(eq(chassisTable.id, trip.chassisId), eq(chassisTable.companyId, auth.companyId)))
         keepChassisId = trip.chassisId
       }
+    }
+
+    if (input.retainChassis && trip.chassisId) {
+      // Box and chassis stay together, so the chassis is now where the box is.
+      await tx
+        .update(chassisTable)
+        .set({
+          currentContainerId: trip.containerId,
+          currentLocationId: input.destinationLocationId,
+          status: 'IN_USE',
+          updatedAt: now,
+        })
+        .where(and(eq(chassisTable.id, trip.chassisId), eq(chassisTable.companyId, auth.companyId)))
     }
 
     if (isFinalRelease) {
