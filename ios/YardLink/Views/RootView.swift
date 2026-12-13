@@ -51,6 +51,9 @@ struct MainTabs: View {
     }
 
     @State private var selection: Screen
+    @State private var askingDayStart = false
+    /// The company day already answered (or being asked), so it is asked once.
+    @State private var checkedDay: String?
 
     init(user: SessionUser) {
         self.user = user
@@ -105,6 +108,10 @@ struct MainTabs: View {
             DriverTabBar(items: items, selection: $selection)
         }
         .background(Brand.mist)
+        .sheet(isPresented: $askingDayStart) {
+            DayStartSheet { askingDayStart = false }
+                .environmentObject(model)
+        }
         .task(id: scenePhase) {
             // The question arrives with Yard Link on screen, not at launch. The
             // phone registers again every time the app comes forward, because
@@ -115,6 +122,7 @@ struct MainTabs: View {
             if let api = model.api { await WidgetSync.flushPending(api: api) }
             PushCenter.shared.clearBadge()
             if user.isDriver {
+                await askForDayStartIfNeeded()
                 await ArrivalWatch.shared.refresh()
                 await syncLiveActivity()
             }
@@ -158,6 +166,16 @@ struct MainTabs: View {
     /// The same fetch-and-sync Home does on its own `.task`, usable from
     /// here so a reopened app cleans up Home's widgets and Live Activity
     /// even when the driver lands on another tab.
+    /// Once per company day: if the driver hasn't said where they're
+    /// starting, ask. A failed check doesn't ask; the next foreground retries.
+    private func askForDayStartIfNeeded() async {
+        guard let api = model.api, !askingDayStart,
+              let today: TodayStart = try? await api.get("/api/day-start") else { return }
+        guard today.day != checkedDay else { return }
+        checkedDay = today.day
+        if today.start == nil { askingDayStart = true }
+    }
+
     private func syncLiveActivity() async {
         guard let api = model.api, let payload: HomePayload = try? await api.get("/api/home") else { return }
         WidgetSync.update(home: payload)

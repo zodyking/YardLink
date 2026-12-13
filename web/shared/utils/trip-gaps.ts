@@ -2,6 +2,9 @@
  * Detect a broken hop between consecutive trips: the prior drop-off is not
  * the next pickup. Clean history chains destination → origin; a break is
  * either a missing trip or a confirmed bobtail (tractor only).
+ *
+ * A new work day chains from where the driver said it started, not from the
+ * last drop-off of the day before; a day with no start set has no gap.
  */
 
 type DateInput = string | number | Date | null | undefined
@@ -17,6 +20,14 @@ export interface TripLink {
   destinationLocationId?: string | null
   originName?: string | null
   destinationName?: string | null
+  /** Company calendar day, YYYY-MM-DD. */
+  serviceDay?: string | null
+}
+
+export interface DayStartLink {
+  day: string
+  locationId: string
+  locationName: string
 }
 
 export interface TripGap {
@@ -75,7 +86,8 @@ function placeName(value: string | null | undefined, fallback: string): string {
 }
 
 /** Oldest → newest gaps where prior destination ≠ next origin. */
-export function findTripGaps(trips: readonly TripLink[]): TripGap[] {
+export function findTripGaps(trips: readonly TripLink[], dayStarts: readonly DayStartLink[] = []): TripGap[] {
+  const startByDay = new Map(dayStarts.map(start => [start.day, start]))
   const ordered = [...trips].sort((a, b) => {
     const delta = tripTime(a) - tripTime(b)
     return delta !== 0 ? delta : a.id.localeCompare(b.id)
@@ -85,9 +97,12 @@ export function findTripGaps(trips: readonly TripLink[]): TripGap[] {
   for (let i = 1; i < ordered.length; i++) {
     const prior = ordered[i - 1]!
     const next = ordered[i]!
-    const fromId = prior.destinationLocationId ?? null
+    const newDay = Boolean(prior.serviceDay && next.serviceDay && prior.serviceDay !== next.serviceDay)
+    const start = newDay ? startByDay.get(next.serviceDay!) : undefined
+    if (newDay && !start) continue
+    const fromId = start ? start.locationId : prior.destinationLocationId ?? null
     const toId = next.originLocationId ?? null
-    const fromName = prior.destinationName?.trim() ?? ''
+    const fromName = (start ? start.locationName : prior.destinationName)?.trim() ?? ''
     const toName = next.originName?.trim() ?? ''
     if (!fromId && !fromName) continue
     if (!toId && !toName) continue

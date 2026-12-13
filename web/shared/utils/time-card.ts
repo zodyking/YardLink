@@ -251,6 +251,36 @@ export function stopsFromTrips(trips: readonly TimeCardTripInput[], timeZone: st
   return sortTimeCardStops(stops).slice(0, TIME_CARD_STOP_MAX)
 }
 
+function samePlaceRow(a: TimeCardStop, b: TimeCardStop): boolean {
+  if (a.locationId && b.locationId) return a.locationId === b.locationId
+  const left = a.location.trim().toLowerCase()
+  return Boolean(left) && left === b.location.trim().toLowerCase()
+}
+
+/**
+ * The printed card's rows: one per visit to a place, in time order. Back-to-back
+ * stops at the same place (a drop-off and the next pickup there, a swap, or
+ * the phone's time on site around them) share one row: in when the first
+ * began, out when the last ended, and every activity there on it.
+ */
+export function timeCardVisitRows(stops: readonly TimeCardStop[]): TimeCardStop[] {
+  const rows: TimeCardStop[] = []
+  for (const stop of sortTimeCardStops(stops)) {
+    const last = rows[rows.length - 1]
+    if (!last || !samePlaceRow(last, stop)) {
+      rows.push({ ...stop })
+      continue
+    }
+    if (!last.timeIn) last.timeIn = stop.timeIn
+    if (stop.timeOut && clockSortValue(stop.timeOut) >= clockSortValue(last.timeOut || '00:00')) last.timeOut = stop.timeOut
+    const activities = [...last.activity.split('; '), stop.activity].filter(Boolean)
+    const real = activities.filter(activity => activity !== 'On site')
+    last.activity = [...new Set(real.length ? real : activities)].join('; ')
+    last.customer = last.customer || stop.customer
+  }
+  return rows
+}
+
 function laterIso(a: string, b: string): string {
   return a.localeCompare(b) >= 0 ? a : b
 }

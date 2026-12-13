@@ -18,6 +18,7 @@ import {
   sumOnDutyHours,
   trailerFromTrips,
   zonedDayRange,
+  timeCardVisitRows,
 } from '../shared/utils/time-card'
 import { clipTimeCardText, timeCardDrawPlan, timeCardPdfY, timeCardRowTopY } from '../shared/utils/time-card-layout'
 import { coerceTimeCardPdfBytes, fillTimeCardPdf } from '../server/services/time-card-pdf'
@@ -512,5 +513,25 @@ describe('fillTimeCardPdf', () => {
     expect(Math.round(size.height)).toBe(792)
     // Preview, QuickLook and pdf.js all refuse a file whose /Root is unreachable.
     expect(catalogOffset(bytes)).toBeGreaterThan(0)
+  })
+})
+
+describe('timeCardVisitRows', () => {
+  const stop = (key: string, timeIn: string, timeOut: string, locationId: string, activity: string) =>
+    ({ key, timeIn, timeOut, location: locationId, locationId, activity, source: 'TRIP' as const })
+
+  it('puts back-to-back stops at one place on one row', () => {
+    const rows = timeCardVisitRows([
+      stop('a', '06:00', '06:20', 'yard', 'Pickup A · Empty'),
+      stop('b', '07:00', '07:10', 'cust', 'Drop-off A · Empty'),
+      stop('c', '07:12', '07:30', 'cust', 'Pickup B · Loaded'),
+      { ...stop('g', '06:58', '07:35', 'cust', 'On site'), source: 'GPS' as const },
+      stop('d', '08:30', '08:45', 'rail', 'Drop-off B · Loaded'),
+    ])
+    expect(rows.map(r => [r.timeIn, r.timeOut, r.location, r.activity])).toEqual([
+      ['06:00', '06:20', 'yard', 'Pickup A · Empty'],
+      ['06:58', '07:35', 'cust', 'Drop-off A · Empty; Pickup B · Loaded'],
+      ['08:30', '08:45', 'rail', 'Drop-off B · Loaded'],
+    ])
   })
 })

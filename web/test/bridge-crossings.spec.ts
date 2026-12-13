@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseBridgeCrossingFeed } from '../shared/utils/bridge-crossings'
+import { bridgeOutlook, parseBridgeCrossingFeed } from '../shared/utils/bridge-crossings'
 
 const entry = (facilityId: number, name: string, direction: string, minutes: number, modifier = '') => ({
   facilityId,
@@ -46,5 +46,27 @@ describe('parseBridgeCrossingFeed speeds', () => {
   it('leaves speed empty when the feed sends none', () => {
     const [lane] = parseBridgeCrossingFeed([entry(4, 'Goethals Bridge', 'ToNY', 2)])
     expect(lane).toMatchObject({ speedMph: null, typicalSpeedMph: null, statusText: null })
+  })
+})
+
+describe('bridgeOutlook', () => {
+  // Friday 2026-12-04 08:10 New York (13:10 UTC).
+  const now = new Date('2026-12-04T13:10:00Z')
+
+  it('uses the same weekday and hour when there are enough readings', () => {
+    const [first] = bridgeOutlook([{ dow: 5, hour: 9, minutes: 31.6, mph: 12.2, samples: 40 }], now, 1)
+    expect(first).toEqual({ startsAt: '2026-12-04T14:00:00.000Z', minutes: 32, mph: 12, basis: 'WEEKDAY' })
+  })
+
+  it('falls back to the same hour on every day', () => {
+    const [first] = bridgeOutlook([
+      { dow: 5, hour: 9, minutes: 50, mph: null, samples: 2 },
+      { dow: 2, hour: 9, minutes: 20, mph: 30, samples: 8 },
+    ], now, 1)
+    expect(first).toMatchObject({ minutes: 26, mph: 30, basis: 'ALL_DAYS' })
+  })
+
+  it('skips hours with no readings', () => {
+    expect(bridgeOutlook([], now)).toEqual([])
   })
 })

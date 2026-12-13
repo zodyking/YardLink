@@ -7,6 +7,9 @@ import { chassisNumbersFromEvents } from '../../utils/trip-chassis'
 import { TRIP_STATUSES } from '#shared/utils/domain'
 import type { GapResolution } from '#shared/utils/trip-gaps'
 import { applyBareChassisNumbers } from '#shared/utils/trip-title'
+import { calendarDateInZone } from '#shared/utils/sms-task'
+import { dayStarts } from '../../services/day-starts'
+import { companyTimezone } from '../../services/tasks'
 
 const querySchema = z.object({
   status: z.enum(TRIP_STATUSES).optional(),
@@ -96,8 +99,19 @@ export default defineEventHandler(async (event) => {
         ))
     : []
 
+  // Each trip's company calendar day, and where the driver said each day
+  // started, so the list chains a new day from its start, not from the
+  // last drop-off of the day before.
+  const timeZone = await companyTimezone(db, auth.companyId)
+  const dated = listed.map(item => ({ ...item, serviceDay: calendarDateInZone(item.pickedUpAt ?? item.createdAt, timeZone) }))
+  const days = [...new Set(dated.map(item => item.serviceDay))]
+  const starts = query.scope === 'mine' && auth.driverId
+    ? await dayStarts(db, auth.companyId, auth.driverId, days)
+    : []
+
   return {
-    items: listed,
+    items: dated,
+    dayStarts: starts,
     gapResolutions: gapResolutions.map(row => ({
       priorTripId: row.priorTripId,
       nextTripId: row.nextTripId,

@@ -1,8 +1,11 @@
-import { and, asc, desc, eq, gte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, sql } from 'drizzle-orm'
 import { bridgeCrossingSnapshots } from '../database/schema'
 import type { Database } from '../utils/db'
 import {
+  BRIDGE_CROSSING_TIME_ZONE,
   BRIDGE_CROSSING_TREND_WINDOW_MS,
+  BRIDGE_OUTLOOK_DAYS,
+  type BridgeHourStat,
   bridgeCrossingLaneKey,
   classifyBridgeCrossingTrend,
   type BridgeCrossingDirection,
@@ -167,4 +170,39 @@ export function summarizeBridgeCrossingHistory(
     trend: classifyBridgeCrossingTrend(latest.travelTimeMinutes, previous),
     recordedAt: latest.recordedAt,
   }
+}
+
+/** Average crossing time and speed per weekday and hour (New York time) over the past weeks, open lanes only. */
+export async function bridgeCrossingHourStats(
+  db: Database,
+  facilityId: number,
+  direction: BridgeCrossingDirection,
+): Promise<BridgeHourStat[]> {
+  const since = new Date(Date.now() - BRIDGE_OUTLOOK_DAYS * 24 * 60 * 60 * 1000)
+  const local = sql`(${bridgeCrossingSnapshots.recordedAt} at time zone ${BRIDGE_CROSSING_TIME_ZONE})`
+  const dow = sql<number>`extract(dow from ${local})::int`
+  const hour = sql<number>`extract(hour from ${local})::int`
+  const rows = await db
+    .select({
+      dow,
+      hour,
+      minutes: sql<number>`avg(${bridgeCrossingSnapshots.travelTimeMinutes})::float8`,
+      mph: sql<number | null>`avg(${bridgeCrossingSnapshots.speedMph})::float8`,
+      samples: sql<number>`count(*)::int`,
+    })
+    .from(bridgeCrossingSnapshots)
+    .where(and(
+      eq(bridgeCrossingSnapshots.facilityId, facilityId),
+      eq(bridgeCrossingSnapshots.direction, direction),
+      eq(bridgeCrossingSnapshots.isClosed, false),
+      gte(bridgeCrossingSnapshots.recordedAt, since),
+    ))
+    .groupBy(dow, hour)
+  return rows.map(row => ({
+    dow: Number(row.dow),
+    hour: Number(row.hour),
+    minutes: Number(row.minutes),
+    mph: row.mph == null ? null : Number(row.mph),
+    samples: Number(row.samples),
+  }))
 }

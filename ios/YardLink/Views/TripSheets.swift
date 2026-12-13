@@ -110,6 +110,8 @@ struct LocationPickerSheet: View {
     var hint: String?
     var selectedId: String?
     var excludeId: String?
+    /// No Close button: the driver has to pick one.
+    var required = false
     let onPick: (LocationListItem, APIClient) async throws -> Void
 
     @State private var locations: [LocationListItem] = []
@@ -168,8 +170,10 @@ struct LocationPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .lightBar()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                if !required {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { dismiss() }
+                    }
                 }
             }
             .task { await load() }
@@ -200,6 +204,30 @@ struct LocationPickerSheet: View {
         } catch {
             errorMessage = model.handle(error)
         }
+    }
+}
+
+// MARK: - Day start
+
+/// Asked once per company day: where the tractor is starting. The trip list
+/// chains the day from here instead of from yesterday's last drop-off.
+struct DayStartSheet: View {
+    let onSaved: () -> Void
+
+    private struct Payload: Encodable {
+        let locationId: String
+    }
+
+    var body: some View {
+        LocationPickerSheet(
+            title: "Starting Location",
+            hint: "Where are you starting today? Asked once a day.",
+            required: true
+        ) { location, api in
+            let _: TodayStart = try await api.post("/api/day-start", body: Payload(locationId: location.id))
+            onSaved()
+        }
+        .interactiveDismissDisabled()
     }
 }
 

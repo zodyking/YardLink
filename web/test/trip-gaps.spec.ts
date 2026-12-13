@@ -99,3 +99,18 @@ describe('resolutionMap', () => {
     expect(map.get(gapKey('b', 'c'))).toBe('BOBTAIL')
   })
 })
+
+describe('findTripGaps across days', () => {
+  const yesterday = { id: 'a', createdAt: '2026-12-12T20:00:00Z', serviceDay: '2026-12-12', originLocationId: 'yard', destinationLocationId: 'customer' }
+  const today = { id: 'b', createdAt: '2026-12-13T12:00:00Z', serviceDay: '2026-12-13', originLocationId: 'yard', destinationLocationId: 'rail' }
+
+  it('skips the overnight break when the day has no start', () => {
+    expect(findTripGaps([yesterday, today])).toEqual([])
+  })
+
+  it('chains the new day from where it started', () => {
+    expect(findTripGaps([yesterday, today], [{ day: '2026-12-13', locationId: 'yard', locationName: 'Yard' }])).toEqual([])
+    const [gap] = findTripGaps([yesterday, today], [{ day: '2026-12-13', locationId: 'home', locationName: 'Home lot' }])
+    expect(gap).toMatchObject({ priorTripId: 'a', nextTripId: 'b', fromLocationId: 'home', fromName: 'Home lot', toLocationId: 'yard' })
+  })
+})

@@ -91,6 +91,8 @@ struct TripListItem: Decodable, Identifiable, Hashable {
     let destinationLocationId: String?
     let originName: String?
     let destinationName: String?
+    /// Company calendar day (YYYY-MM-DD) the trip counts toward.
+    let serviceDay: String?
 
     var isBareChassis: Bool { kind == "BARE_CHASSIS" }
     var isBobtail: Bool { kind == "BOBTAIL" }
@@ -114,6 +116,20 @@ struct TripGapAnswer: Decodable, Hashable {
 struct TripList: Decodable {
     let items: [TripListItem]
     let gapResolutions: [TripGapAnswer]?
+    let dayStarts: [DayStart]?
+}
+
+/// Where the driver said a work day started.
+struct DayStart: Decodable, Hashable {
+    let day: String
+    let locationId: String
+    let locationName: String
+}
+
+/// Today's company day and its start, if set yet.
+struct TodayStart: Decodable {
+    let day: String
+    let start: DayStart?
 }
 
 /// A break in the chain of trips: the earlier one ended somewhere other than
@@ -136,8 +152,10 @@ struct TripGap: Identifiable, Hashable {
     var id: String { "\(priorTripId):\(nextTripId)" }
 
     /// Same reading of the trip list as the web app: oldest to newest, a gap
-    /// wherever a drop-off is not the next pickup.
-    static func find(in trips: [TripListItem]) -> [TripGap] {
+    /// wherever a drop-off is not the next pickup. A new day chains from where
+    /// the driver said it started; a day with no start set has no gap.
+    static func find(in trips: [TripListItem], dayStarts: [DayStart] = []) -> [TripGap] {
+        let startByDay = Dictionary(dayStarts.map { ($0.day, $0) }, uniquingKeysWith: { first, _ in first })
         func stamp(_ trip: TripListItem) -> Date { trip.pickedUpAt ?? trip.createdAt ?? .distantPast }
         func place(_ name: String?) -> String {
             (name ?? "").lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
@@ -145,12 +163,18 @@ struct TripGap: Identifiable, Hashable {
         let ordered = trips.sorted { stamp($0) == stamp($1) ? $0.id < $1.id : stamp($0) < stamp($1) }
         var gaps: [TripGap] = []
         for (prior, next) in zip(ordered, ordered.dropFirst()) {
-            let fromName = (prior.destinationName ?? "").trimmingCharacters(in: .whitespaces)
+            var start: DayStart?
+            if let priorDay = prior.serviceDay, let nextDay = next.serviceDay, priorDay != nextDay {
+                guard let found = startByDay[nextDay] else { continue }
+                start = found
+            }
+            let fromId = start?.locationId ?? prior.destinationLocationId
+            let fromName = (start?.locationName ?? prior.destinationName ?? "").trimmingCharacters(in: .whitespaces)
             let toName = (next.originName ?? "").trimmingCharacters(in: .whitespaces)
-            if prior.destinationLocationId == nil && fromName.isEmpty { continue }
+            if fromId == nil && fromName.isEmpty { continue }
             if next.originLocationId == nil && toName.isEmpty { continue }
             let same: Bool
-            if let from = prior.destinationLocationId, let to = next.originLocationId {
+            if let from = fromId, let to = next.originLocationId {
                 same = from == to
             } else {
                 same = !place(fromName).isEmpty && place(fromName) == place(toName)
@@ -161,9 +185,9 @@ struct TripGap: Identifiable, Hashable {
                 nextTripId: next.id,
                 fromName: fromName.isEmpty ? "Unknown stop" : fromName,
                 toName: toName.isEmpty ? "Unknown stop" : toName,
-                fromLocationId: prior.destinationLocationId,
+                fromLocationId: fromId,
                 toLocationId: next.originLocationId,
-                endedAt: prior.droppedOffAt ?? prior.completedAt,
+                endedAt: start == nil ? (prior.droppedOffAt ?? prior.completedAt) : nil,
                 resumedAt: next.pickedUpAt ?? next.createdAt
             ))
         }
@@ -1177,7 +1201,19 @@ struct BridgeCrossingHistoryPoint: Decodable, Identifiable, Hashable {
 struct BridgeCrossingDetail: Decodable {
     let lane: BridgeCrossingLane
     let history: [BridgeCrossingHistoryPoint]
+    /// The coming hours as they usually go, from the past four weeks.
+    let outlook: [BridgeOutlookHour]?
     let lastUpdated: Date?
+}
+
+struct BridgeOutlookHour: Decodable, Identifiable, Hashable {
+    let startsAt: Date
+    let minutes: Int
+    let mph: Int?
+    /// WEEKDAY (same day of the week) or ALL_DAYS (too few readings for that).
+    let basis: String
+
+    var id: Date { startsAt }
 }
 
 // MARK: - Server-side maps helpers

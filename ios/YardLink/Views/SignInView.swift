@@ -133,7 +133,6 @@ struct SignInView: View {
         }
         .task {
             faceIDSaved = FaceIDLogin.isSaved(for: model.serverURL)
-            if faceIDSaved { signInWithFaceID() }
         }
         .confirmPrompt(
             "Use \(FaceIDLogin.biometryName ?? "Face ID") next time?",

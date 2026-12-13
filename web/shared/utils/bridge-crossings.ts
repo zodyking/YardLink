@@ -120,3 +120,85 @@ export function classifyBridgeCrossingTrend(
 export function bridgeCrossingLaneKey(facilityId: number, direction: BridgeCrossingDirection): string {
   return `${facilityId}:${direction}`
 }
+
+/* ------------------------------------------------------------
+   Hourly outlook from past days
+   ------------------------------------------------------------ */
+
+/** The port's bridges keep New York time, whatever the company's zone. */
+export const BRIDGE_CROSSING_TIME_ZONE = 'America/New_York'
+/** Past days the outlook reads from. */
+export const BRIDGE_OUTLOOK_DAYS = 28
+/** Readings an hour needs on the same weekday before it is trusted over all days. */
+const OUTLOOK_MIN_SAMPLES = 6
+
+export interface BridgeHourStat {
+  /** 0 Sunday … 6 Saturday, New York time. */
+  dow: number
+  hour: number
+  minutes: number
+  mph: number | null
+  samples: number
+}
+
+export interface BridgeOutlookHour {
+  /** Start of the hour, ISO. */
+  startsAt: string
+  minutes: number
+  mph: number | null
+  /** Built from this weekday's readings, or from every day's when there were too few. */
+  basis: 'WEEKDAY' | 'ALL_DAYS'
+}
+
+function zonedDowHour(date: Date, timeZone: string): { dow: number, hour: number } {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: '2-digit', hour12: false }).formatToParts(date)
+  const weekday = parts.find(p => p.type === 'weekday')?.value ?? 'Sun'
+  const hour = Number(parts.find(p => p.type === 'hour')?.value ?? 0) % 24
+  return { dow: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday), hour }
+}
+
+/**
+ * What the next `hours` hours usually look like, from the averages of past
+ * readings at the same weekday and hour (or the same hour on any day when a
+ * weekday hasn't enough). Hours with no readings at all are left out.
+ */
+export function bridgeOutlook(
+  stats: readonly BridgeHourStat[],
+  now: Date,
+  hours = 6,
+  timeZone = BRIDGE_CROSSING_TIME_ZONE,
+): BridgeOutlookHour[] {
+  const byKey = new Map(stats.map(s => [`${s.dow}:${s.hour}`, s]))
+  const byHour = new Map<number, { minutes: number, mphSum: number, mphWeight: number, samples: number }>()
+  for (const s of stats) {
+    const entry = byHour.get(s.hour) ?? { minutes: 0, mphSum: 0, mphWeight: 0, samples: 0 }
+    entry.minutes += s.minutes * s.samples
+    if (s.mph != null) {
+      entry.mphSum += s.mph * s.samples
+      entry.mphWeight += s.samples
+    }
+    entry.samples += s.samples
+    byHour.set(s.hour, entry)
+  }
+
+  const out: BridgeOutlookHour[] = []
+  const firstHour = Math.floor(now.getTime() / 3_600_000) + 1
+  for (let i = 0; i < hours; i++) {
+    const start = new Date((firstHour + i) * 3_600_000)
+    const { dow, hour } = zonedDowHour(start, timeZone)
+    const weekday = byKey.get(`${dow}:${hour}`)
+    if (weekday && weekday.samples >= OUTLOOK_MIN_SAMPLES) {
+      out.push({ startsAt: start.toISOString(), minutes: Math.round(weekday.minutes), mph: weekday.mph == null ? null : Math.round(weekday.mph), basis: 'WEEKDAY' })
+      continue
+    }
+    const all = byHour.get(hour)
+    if (!all || !all.samples) continue
+    out.push({
+      startsAt: start.toISOString(),
+      minutes: Math.round(all.minutes / all.samples),
+      mph: all.mphWeight ? Math.round(all.mphSum / all.mphWeight) : null,
+      basis: 'ALL_DAYS',
+    })
+  }
+  return out
+}

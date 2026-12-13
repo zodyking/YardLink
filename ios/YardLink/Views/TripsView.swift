@@ -5,6 +5,7 @@ struct TripsView: View {
     @EnvironmentObject private var model: AppModel
 
     @State private var trips: [TripListItem] = []
+    @State private var dayStarts: [DayStart] = []
     @State private var gapAnswers: [String: String] = [:]
     @State private var loading = true
     @State private var errorMessage: String?
@@ -21,7 +22,7 @@ struct TripsView: View {
     /// Gaps by the later trip. The list is newest first, so each is shown
     /// directly below that trip, between it and the earlier one.
     private var gapsByNextTrip: [String: TripGap] {
-        Dictionary(TripGap.find(in: trips).map { ($0.nextTripId, $0) }, uniquingKeysWith: { first, _ in first })
+        Dictionary(TripGap.find(in: trips, dayStarts: dayStarts).map { ($0.nextTripId, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// A day's cards, newest first, each with the break before it underneath.
@@ -190,6 +191,7 @@ struct TripsView: View {
         do {
             let list: TripList = try await api.get("/api/trips", query: ["limit": "200"])
             trips = list.items
+            dayStarts = list.dayStarts ?? []
             gapAnswers = Dictionary(
                 (list.gapResolutions ?? []).map { ("\($0.priorTripId):\($0.nextTripId)", $0.resolution) },
                 uniquingKeysWith: { _, last in last }

@@ -1,6 +1,6 @@
-import { BRIDGE_CROSSING_DIRECTIONS, BRIDGE_CROSSING_POLL_INTERVAL_MS } from '#shared/utils/bridge-crossings'
+import { BRIDGE_CROSSING_DIRECTIONS, BRIDGE_CROSSING_POLL_INTERVAL_MS, bridgeOutlook } from '#shared/utils/bridge-crossings'
 import { runBridgeCrossingPoll } from '../../../services/bridge-crossing-poll'
-import { bridgeCrossingLaneHistory, summarizeBridgeCrossingHistory } from '../../../services/bridge-crossings'
+import { bridgeCrossingHourStats, bridgeCrossingLaneHistory, summarizeBridgeCrossingHistory } from '../../../services/bridge-crossings'
 import { loadCompanySettings } from '../../../utils/settings'
 import { requireAuth } from '../../../utils/session'
 
@@ -40,5 +40,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'No readings yet for that crossing.' })
   }
 
-  return { lane, history, lastUpdated: history[history.length - 1]?.recordedAt.toISOString() ?? null }
+  // The next hours as they usually go, from the past four weeks.
+  const outlook = bridgeOutlook(await bridgeCrossingHourStats(db, facilityId, dir), new Date())
+
+  return { lane, history, outlook, lastUpdated: history[history.length - 1]?.recordedAt.toISOString() ?? null }
 })

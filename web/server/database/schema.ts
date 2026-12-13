@@ -568,6 +568,24 @@ export const tripGaps = pgTable('trip_gaps', {
   index('trip_gaps_driver_idx').on(t.driverId),
 ])
 
+/**
+ * Where a driver's tractor started a work day (company calendar day). The
+ * trip list chains a new day from here, not from the last drop-off of the
+ * day before, so an overnight change of place isn't read as a missing trip.
+ */
+export const driverDayStarts = pgTable('driver_day_starts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  driverId: uuid('driver_id').notNull().references(() => drivers.id, { onDelete: 'cascade' }),
+  /** YYYY-MM-DD in the company's time zone. */
+  day: text('day').notNull(),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
+  createdAt: utc('created_at').notNull().defaultNow(),
+  updatedAt: utc('updated_at').notNull().defaultNow(),
+}, t => [
+  uniqueIndex('driver_day_starts_driver_day_key').on(t.driverId, t.day),
+])
+
 export const tripStops = pgTable('trip_stops', {
   id: uuid('id').primaryKey().defaultRandom(),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),

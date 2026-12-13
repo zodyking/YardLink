@@ -1,6 +1,6 @@
 import type { PDFFont, PDFPage } from 'pdf-lib'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import type { TimeCardHeader, TimeCardStop } from '#shared/utils/time-card'
+import { timeCardVisitRows, type TimeCardHeader, type TimeCardStop } from '#shared/utils/time-card'
 import type { TimeCardBranding, TimeCardDirectoryEntry } from '#shared/utils/time-card-layout'
 import {
   clipTimeCardText,
@@ -81,7 +81,7 @@ export async function fillTimeCardPdf(
     }
   }
 
-  for (const op of timeCardDrawPlan(header, stops)) {
+  for (const op of timeCardDrawPlan(header, timeCardVisitRows(stops))) {
     drawText(page, op.text, op.x, op.topY, op.size, op.bold ? boldFont : font)
   }
 
