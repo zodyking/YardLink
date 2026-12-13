@@ -62,48 +62,6 @@ struct BridgeCrossingsListView: View {
 
     /// Reloads on a timer for as long as this view is on screen. SwiftUI
     /// cancels `.task` automatically on disappear, which stops this loop too.
-    /// The next hours at a glance: one small cell per hour, colored against
-    /// the lane's typical time. Built from past weeks, so it says "usually".
-    private func outlookStrip(_ hours: [BridgeOutlookHour], typical: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(hours.allSatisfy { $0.basis == "WEEKDAY" } ? "Usually on \(hours[0].startsAt.formatted(.dateTime.weekday(.wide)))s" : "Usually, next hours")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Brand.muted)
-            HStack(spacing: 6) {
-                ForEach(hours.prefix(6)) { hour in
-                    VStack(spacing: 2) {
-                        Text(hour.startsAt.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated))))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(Brand.muted)
-                        Text("\(hour.minutes)m")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(Brand.navy)
-                        if let mph = hour.mph {
-                            Text("\(mph) mph")
-                                .font(.caption2)
-                                .foregroundColor(Brand.muted)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Self.outlookColor(hour.minutes, typical: typical).opacity(0.14))
-                    )
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-
-    /// Green near the lane's typical time, amber a good deal over, red far over.
-    private static func outlookColor(_ minutes: Int, typical: Int?) -> Color {
-        guard let typical, typical > 0 else { return Brand.muted }
-        let ratio = Double(minutes) / Double(typical)
-        if ratio <= 1.2 { return Brand.ok }
-        return ratio <= 1.8 ? Brand.warn : Brand.danger
-    }
-
     private func silentRefreshLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
@@ -337,6 +295,48 @@ struct BridgeCrossingDetailView: View {
                     .padding(.vertical, 8)
             }
         }
+    }
+
+    /// The next hours at a glance: one small cell per hour, colored against
+    /// the lane's typical time. Built from past weeks, so it says "usually".
+    private func outlookStrip(_ hours: [BridgeOutlookHour], typical: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(hours.allSatisfy { $0.basis == "WEEKDAY" } ? "Usually on \(hours[0].startsAt.formatted(.dateTime.weekday(.wide)))s" : "Usually, next hours")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Brand.muted)
+            HStack(spacing: 6) {
+                ForEach(hours.prefix(6)) { hour in
+                    VStack(spacing: 2) {
+                        Text(hour.startsAt.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated))))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Brand.muted)
+                        Text("\(hour.minutes)m")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundColor(Brand.navy)
+                        if let mph = hour.mph {
+                            Text("\(mph) mph")
+                                .font(.caption2)
+                                .foregroundColor(Brand.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Self.outlookColor(hour.minutes, typical: typical).opacity(0.14))
+                    )
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    /// Green near the lane's typical time, amber a good deal over, red far over.
+    private static func outlookColor(_ minutes: Int, typical: Int?) -> Color {
+        guard let typical, typical > 0 else { return Brand.muted }
+        let ratio = Double(minutes) / Double(typical)
+        if ratio <= 1.2 { return Brand.ok }
+        return ratio <= 1.8 ? Brand.warn : Brand.danger
     }
 
     private func silentRefreshLoop() async {
