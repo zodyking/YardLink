@@ -41,7 +41,13 @@ export default defineEventHandler(async (event) => {
   }
 
   // The next hours as they usually go, from the past four weeks.
-  const outlook = bridgeOutlook(await bridgeCrossingHourStats(db, facilityId, dir), new Date())
+  // An extra: if it fails, the page still shows the lane and its graph.
+  let outlook: ReturnType<typeof bridgeOutlook> = []
+  try {
+    outlook = bridgeOutlook(await bridgeCrossingHourStats(db, facilityId, dir), new Date())
+  } catch (error) {
+    console.warn('[bridge-crossings] outlook failed', error instanceof Error ? error.message : error)
+  }
 
   return { lane, history, outlook, lastUpdated: history[history.length - 1]?.recordedAt.toISOString() ?? null }
 })

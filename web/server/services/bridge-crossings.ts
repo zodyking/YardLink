@@ -179,7 +179,11 @@ export async function bridgeCrossingHourStats(
   direction: BridgeCrossingDirection,
 ): Promise<BridgeHourStat[]> {
   const since = new Date(Date.now() - BRIDGE_OUTLOOK_DAYS * 24 * 60 * 60 * 1000)
-  const local = sql`(${bridgeCrossingSnapshots.recordedAt} at time zone ${BRIDGE_CROSSING_TIME_ZONE})`
+  // The zone is a fixed constant written into the SQL, not a bound value:
+  // Postgres matches GROUP BY to the select list by text, and two bound
+  // copies ($1, $3) of the same zone don't match.
+  const zone = sql.raw(`'${BRIDGE_CROSSING_TIME_ZONE}'`)
+  const local = sql`(${bridgeCrossingSnapshots.recordedAt} at time zone ${zone})`
   const dow = sql<number>`extract(dow from ${local})::int`
   const hour = sql<number>`extract(hour from ${local})::int`
   const rows = await db
