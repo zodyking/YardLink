@@ -43,7 +43,7 @@ final class Voice: NSObject {
 
     /// The prompt for pulling in.
     static func arriving(_ place: String) -> String {
-        "Arriving at \(place). Don't forget to tap Arrive in Yard Link."
+        "Arriving at \(place)."
     }
 
     /// The greeting once sign-in finishes.

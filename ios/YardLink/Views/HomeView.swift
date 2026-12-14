@@ -100,7 +100,6 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
-                    if let question = arrivals.question { arrivalCard(question) }
 
                     if let home {
                         masthead(home)
@@ -157,6 +156,10 @@ struct HomeView: View {
                 guard screen == "messages" else { return }
                 sheet = .messages
                 push.openScreen = nil
+            }
+            .onChange(of: arrivals.tripChanges) { _ in
+                // The phone started the trip or recorded the arrival on its own.
+                Task { await load() }
             }
             .onChange(of: rootTap.event) { event in
                 // Tapping Home again while already on Home pops back to it.
@@ -664,41 +667,16 @@ struct HomeView: View {
             if payload.active?.trip.id != arrivedTripId { arrivedTripId = nil }
             errorMessage = nil
             watchArrivalCircle(payload)
-            await arrivals.refresh()
         } catch {
             errorMessage = model.handle(error)
         }
         loading = false
     }
 
-    /// The circle to watch is the live trip's drop-off, and only while the
-    /// trip is live — a finished day leaves nothing running in the background.
+    /// The circles to watch are the live trip's pickup and drop-off, and only
+    /// while the trip is live — a finished day leaves nothing running.
     private func watchArrivalCircle(_ payload: HomePayload) {
-        let live = payload.active?.trip.isLive == true ? payload.active : nil
-        ArrivalWatch.shared.watch(destination: live?.destination)
-    }
-
-    private func arrivalCard(_ question: ArrivalQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Arrived at \(question.locationName)?")
-                .font(.headline)
-                .foregroundColor(Brand.navy)
-            Text("Yes records your arrival at the time you pulled in. Otherwise tap Arrive when you are there.")
-                .font(.footnote)
-                .foregroundColor(Brand.muted)
-            HStack(spacing: 12) {
-                Button("Yes, I'm here") {
-                    Task { await arrivals.answer(question, arrived: true) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                Button("Not yet") {
-                    Task { await arrivals.answer(question, arrived: false) }
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-        }
-        .padding(16)
-        .cardSurface()
+        ArrivalWatch.shared.watch(payload.active)
     }
 
     private func reloadAfterSheet() async {

@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { drivers, locations, tripArrivals, trips } from '../database/schema'
+import { drivers, locations, trips } from '../database/schema'
 import type { Trip } from '../database/schema'
 import type { Database } from '../utils/db'
 import type { AuthContext } from '../utils/session'
@@ -8,12 +8,32 @@ import { assertNoLiveDriverTrip, loadOwnedTrip } from './movements'
 import { nextTripReference } from './activePool'
 
 /**
- * The driver's own clock for a trip, from buttons rather than GPS:
- * Start Trip stamps leaving the pickup, Arrive stamps reaching the drop-off.
- * The time card reads its in and out times from these.
+ * The driver's clock for a trip: Start Trip stamps leaving the pickup,
+ * Arrive stamps reaching the drop-off. The phone does both on its own from
+ * GPS (leaving the pickup's circle, entering the drop-off's) and the buttons
+ * remain for a site with no circle. The time card reads its in and out times
+ * from these.
  */
 
 type Gps = { latitude: number, longitude: number, accuracyMeters?: number } | null | undefined
+
+export type ClockSource = 'button' | 'geofence'
+
+type ClockInput = {
+  eventId: string
+  tripId: string
+  gps?: Gps
+  /** When it happened, for a crossing the phone reports late. Defaults to now. */
+  at?: Date | null
+  source?: ClockSource
+}
+
+/** A reported time, kept between the start of the trip and now. */
+function clockTime(at: Date | null | undefined, earliest: Date, now: Date): Date {
+  if (!at || Number.isNaN(at.getTime())) return now
+  if (at.getTime() > now.getTime()) return now
+  return at.getTime() < earliest.getTime() ? earliest : at
+}
 
 const MOVING = ['IN_TRANSIT', 'DROPOFF_IN_PROGRESS'] as const
 
@@ -21,7 +41,7 @@ const MOVING = ['IN_TRANSIT', 'DROPOFF_IN_PROGRESS'] as const
 export async function dispatchTrip(
   db: Database,
   auth: AuthContext & { driverId: string },
-  input: { eventId: string, tripId: string, gps?: Gps },
+  input: ClockInput,
 ): Promise<Trip> {
   return db.transaction(async (tx) => {
     const trip = await loadOwnedTrip(tx, auth, input.tripId)
@@ -30,7 +50,7 @@ export async function dispatchTrip(
       throw createError({ statusCode: 409, statusMessage: 'Finish the pickup before starting the trip.' })
     }
 
-    const now = new Date()
+    const now = clockTime(input.at, trip.pickedUpAt ?? trip.createdAt, new Date())
     await recordEvent(tx, {
       id: input.eventId,
       companyId: auth.companyId,
@@ -43,12 +63,12 @@ export async function dispatchTrip(
       locationId: trip.originLocationId,
       chassisId: trip.chassisId,
       gps: input.gps ?? null,
-      payload: { source: 'button', kind: trip.kind },
+      payload: { source: input.source ?? 'button', kind: trip.kind },
     })
 
     const [updated] = await tx
       .update(trips)
-      .set({ dispatchedAt: now, updatedAt: now, version: sql`${trips.version} + 1` })
+      .set({ dispatchedAt: now, updatedAt: new Date(), version: sql`${trips.version} + 1` })
       .where(eq(trips.id, trip.id))
       .returning()
     return updated!
@@ -59,7 +79,7 @@ export async function dispatchTrip(
 export async function arriveTrip(
   db: Database,
   auth: AuthContext & { driverId: string },
-  input: { eventId: string, tripId: string, gps?: Gps },
+  input: ClockInput,
 ): Promise<Trip> {
   return db.transaction(async (tx) => {
     const trip = await loadOwnedTrip(tx, auth, input.tripId)
@@ -71,7 +91,7 @@ export async function arriveTrip(
       throw createError({ statusCode: 422, statusMessage: 'Set the drop-off before arriving.' })
     }
 
-    const now = new Date()
+    const now = clockTime(input.at, trip.dispatchedAt ?? trip.pickedUpAt ?? trip.createdAt, new Date())
     await recordEvent(tx, {
       id: input.eventId,
       companyId: auth.companyId,
@@ -84,14 +104,8 @@ export async function arriveTrip(
       locationId: trip.destinationLocationId,
       chassisId: trip.chassisId,
       gps: input.gps ?? null,
-      payload: { source: 'button', kind: trip.kind },
+      payload: { source: input.source ?? 'button', kind: trip.kind },
     })
-
-    // A geofence question still waiting for this stop is answered by the button.
-    await tx
-      .update(tripArrivals)
-      .set({ settledAt: now, outcome: 'CONFIRMED', eventId: input.eventId })
-      .where(and(eq(tripArrivals.tripId, trip.id), isNull(tripArrivals.settledAt)))
 
     const [updated] = await tx
       .update(trips)
@@ -99,7 +113,7 @@ export async function arriveTrip(
         arrivedAt: now,
         // Arriving means the trip was under way, even if Start Trip was skipped.
         status: 'DROPOFF_IN_PROGRESS',
-        updatedAt: now,
+        updatedAt: new Date(),
         version: sql`${trips.version} + 1`,
       })
       .where(eq(trips.id, trip.id))

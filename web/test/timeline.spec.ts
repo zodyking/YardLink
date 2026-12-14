@@ -96,3 +96,11 @@ describe('driver timeline', () => {
     expect(timelineNote('Gate was closed.')).toBe('Gate was closed.')
   })
 })
+
+describe('automatic trip clock titles', () => {
+  it('marks GPS arrivals and departures', () => {
+    expect(equipmentEventTitle('ARRIVED', { id: 'a', eventType: 'ARRIVED', payload: { source: 'geofence' } })).toBe('Arrived (automatic)')
+    expect(equipmentEventTitle('DEPARTED', { id: 'b', eventType: 'DEPARTED', payload: { source: 'geofence' } })).toBe('Departed (automatic)')
+    expect(equipmentEventTitle('ARRIVED', { id: 'c', eventType: 'ARRIVED', payload: { source: 'button' } })).toBe('Arrived')
+  })
+})

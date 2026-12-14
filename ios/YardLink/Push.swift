@@ -41,7 +41,6 @@ final class PushCenter: NSObject, ObservableObject {
     func start() {
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().setNotificationCategories([
-            ArrivalNotification.category,
             MessageNotification.category,
         ])
     }
@@ -143,25 +142,10 @@ extension PushCenter: UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let screen = info["screen"] as? String
         let threadId = info["threadId"] as? String
-        let arrivalId = info["arrivalId"] as? String
-        let locationName = info["locationName"] as? String ?? "this stop"
         let action = response.actionIdentifier
         Task { @MainActor in
             let center = PushCenter.shared
             center.clearBadge()
-
-            // "Yes, I'm here" and "Not yet" are answered without opening the app.
-            if let arrivalId, action == ArrivalNotification.arrived || action == ArrivalNotification.notYet {
-                let question = ArrivalQuestion(
-                    id: arrivalId,
-                    locationName: locationName,
-                    enteredAt: "",
-                    autoAt: ""
-                )
-                await ArrivalWatch.shared.answer(question, arrived: action == ArrivalNotification.arrived)
-                completionHandler()
-                return
-            }
 
             // A reply typed on the lock screen goes out without the app opening.
             if action == MessageIntents.Notification.reply, let threadId,
@@ -177,7 +161,6 @@ extension PushCenter: UNUserNotificationCenterDelegate {
 
             center.openThreadId = threadId
             center.openScreen = screen ?? "home"
-            if screen == "arrival" { await ArrivalWatch.shared.refresh() }
             completionHandler()
         }
     }
@@ -193,6 +176,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate {
             PushCenter.shared.start()
             // Ready before iOS hands over a site crossing it woke the app for.
             SiteWatch.shared.resume()
+            ArrivalWatch.shared.resume()
         }
         return true
     }

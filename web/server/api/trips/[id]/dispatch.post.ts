@@ -10,9 +10,13 @@ const schema = z.object({
     longitude: z.number(),
     accuracyMeters: z.number().optional(),
   }).nullish(),
+  /** Set by the phone when it saw the driver leave the pickup's circle. */
+  automatic: z.boolean().optional(),
+  /** When the phone saw the driver leave, if it is reporting late. */
+  at: z.string().datetime().optional(),
 })
 
-/** Start Trip: stamp leaving the pickup. */
+/** Start Trip: stamp leaving the pickup, by the button or by the phone on its own. */
 export default defineEventHandler(async (event) => {
   const auth = await requireDriver(event)
   const tripId = getRouterParam(event, 'id')
@@ -21,7 +25,13 @@ export default defineEventHandler(async (event) => {
   }
   const body = await readValidatedJson(event, schema)
   const db = useDb()
-  const trip = await dispatchTrip(db, auth, { ...body, tripId })
+  const trip = await dispatchTrip(db, auth, {
+    eventId: body.eventId,
+    tripId,
+    gps: body.gps,
+    at: body.at ? new Date(body.at) : null,
+    source: body.automatic ? 'geofence' : 'button',
+  })
   afterResponse(event, 'time-card', () => syncTodayTimeCardQuietly(db, auth, new Date()))
   return { ok: true, trip }
 })

@@ -89,6 +89,10 @@ export function equipmentEventTitle(
   subject: TimelineSubject = 'container',
 ): string {
   if (isDriverTimelineEvent(eventType)) return driverTimelineTitle(eventType, entry, subject)
+  // The phone starts the trip and records the arrival from GPS on its own.
+  if ((eventType === 'ARRIVED' || eventType === 'DEPARTED') && entry?.payload?.source === 'geofence') {
+    return eventType === 'ARRIVED' ? 'Arrived (automatic)' : 'Departed (automatic)'
+  }
   return OTHER_TITLES[eventType] ?? eventType.toLowerCase().replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 }
 

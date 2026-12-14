@@ -12,6 +12,14 @@ import { loadCompanySettings } from '../utils/settings'
 
 type Db = ReturnType<typeof useDb>
 
+function withNumericPin<T extends { latitude: string | null, longitude: string | null }>(place: T) {
+  return {
+    ...place,
+    latitude: place.latitude == null ? null : Number(place.latitude),
+    longitude: place.longitude == null ? null : Number(place.longitude),
+  }
+}
+
 async function bundleTrip(db: Db, trip: Trip) {
   const [container] = trip.containerId
     ? await db.select().from(containers).where(eq(containers.id, trip.containerId)).limit(1)
@@ -25,6 +33,14 @@ async function bundleTrip(db: Db, trip: Trip) {
         mainPhone: locations.mainPhone,
         contactPhone: locations.contactPhone,
         contactName: locations.contactName,
+        // The circle the phone watches to start the trip when the driver leaves.
+        latitude: locations.latitude,
+        longitude: locations.longitude,
+        arrivalRadiusM: locations.arrivalRadiusM,
+        addressLine1: locations.addressLine1,
+        city: locations.city,
+        state: locations.state,
+        postalCode: locations.postalCode,
       }).from(locations).where(eq(locations.id, trip.originLocationId)).limit(1)
     : []
 
@@ -36,7 +52,7 @@ async function bundleTrip(db: Db, trip: Trip) {
         mainPhone: locations.mainPhone,
         contactPhone: locations.contactPhone,
         contactName: locations.contactName,
-        // The circle the phone watches, so it can ask about arriving.
+        // The circle the phone watches to record the arrival.
         latitude: locations.latitude,
         longitude: locations.longitude,
         arrivalRadiusM: locations.arrivalRadiusM,
@@ -55,16 +71,10 @@ async function bundleTrip(db: Db, trip: Trip) {
   return {
     trip,
     container: container ?? null,
-    origin: origin ?? null,
     // Coordinates are numeric in the database, which the driver reads as
     // plain numbers, not the strings the driver would choke on.
-    destination: destination
-      ? {
-          ...destination,
-          latitude: destination.latitude == null ? null : Number(destination.latitude),
-          longitude: destination.longitude == null ? null : Number(destination.longitude),
-        }
-      : null,
+    origin: origin ? withNumericPin(origin) : null,
+    destination: destination ? withNumericPin(destination) : null,
     chassis: chassisRow ?? null,
   }
 }

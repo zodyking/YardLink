@@ -33,8 +33,8 @@ struct NamedPlace: Decodable, Hashable {
     let mainPhone: String?
     let contactPhone: String?
     let contactName: String?
-    /// The circle the phone watches to ask about arriving. Only the
-    /// destination of a live trip carries one.
+    /// The circle the phone watches: the live trip's drop-off (to arrive) and
+    /// its pickup (to start the trip on leaving). Other places carry none.
     private let latitude: LooseNumber?
     private let longitude: LooseNumber?
     let arrivalRadiusM: Int?

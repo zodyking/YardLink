@@ -682,9 +682,9 @@ export const containerDutyCycles = pgTable('container_duty_cycles', {
 ])
 
 /**
- * A phone crossing into a site's circle while a trip is live. The driver is
- * asked whether they have arrived; if nobody answers, the arrival is recorded
- * anyway at the moment of the crossing, never at the moment of the sweep.
+ * A log of arrivals the phone recorded from GPS: the fix inside the live
+ * trip's drop-off circle, and the ARRIVED event it wrote. Older rows also hold
+ * the yes/no questions drivers were asked before arrivals were automatic.
  */
 export const tripArrivals = pgTable('trip_arrivals', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -694,13 +694,13 @@ export const tripArrivals = pgTable('trip_arrivals', {
   locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
   /** When the phone crossed in. The arrival is always stamped with this. */
   enteredAt: utc('entered_at').notNull(),
-  /** When the driver stops being asked and the arrival is recorded anyway. */
+  /** Same as entered_at now; once the end of the old wait for an answer. */
   autoAt: utc('auto_at').notNull(),
   latitude: numeric('latitude', { precision: 10, scale: 7 }),
   longitude: numeric('longitude', { precision: 10, scale: 7 }),
   accuracyMeters: real('accuracy_meters'),
   settledAt: utc('settled_at'),
-  /** CONFIRMED by the driver, AUTO after the wait, or DISMISSED by the driver. */
+  /** AUTO for a GPS arrival; older rows may be CONFIRMED or DISMISSED answers. */
   outcome: text('outcome'),
   eventId: uuid('event_id'),
   createdAt: utc('created_at').notNull().defaultNow(),

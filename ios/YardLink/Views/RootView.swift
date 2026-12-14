@@ -123,7 +123,6 @@ struct MainTabs: View {
             PushCenter.shared.clearBadge()
             if user.isDriver {
                 await askForDayStartIfNeeded()
-                await ArrivalWatch.shared.refresh()
                 await syncLiveActivity()
             }
         }
@@ -137,7 +136,7 @@ struct MainTabs: View {
             }
             if screen == "messages" { selection = .messages }
             else if screen == "tasks", user.isDriver { selection = .tasks }
-            else if screen == "arrival", user.isDriver { selection = .home }
+            else if screen == "home", user.isDriver { selection = .home }
             push.openScreen = nil
         }
         .task {
