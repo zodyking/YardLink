@@ -7,8 +7,11 @@ export const BRIDGE_CROSSING_FEED_URL = 'https://www.panynj.gov/bin/portauthorit
 /** One poll every 5 minutes gives ~288 points per lane over 24 hours — plenty for the history graph without hammering the feed. */
 export const BRIDGE_CROSSING_POLL_INTERVAL_MS = 5 * 60 * 1000
 
-/** Kept a bit past a day so the 24-hour graph never runs short at its edge. */
-export const BRIDGE_CROSSING_RETENTION_MS = 30 * 60 * 60 * 1000
+/**
+ * Readings are kept five weeks: the traffic forecast reads the past four
+ * weeks, with a margin so the oldest week never runs short.
+ */
+export const BRIDGE_CROSSING_RETENTION_MS = 35 * 24 * 60 * 60 * 1000
 
 /** Minutes of change needed before a trend counts as worsening/improving rather than steady — single-poll noise isn't a trend. */
 export const BRIDGE_CROSSING_TREND_THRESHOLD_MINUTES = 2

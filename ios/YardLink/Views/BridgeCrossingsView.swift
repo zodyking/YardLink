@@ -301,7 +301,7 @@ struct BridgeCrossingDetailView: View {
     /// the lane's typical time. Built from past weeks, so it says "usually".
     private func outlookStrip(_ hours: [BridgeOutlookHour], typical: Int?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(hours.allSatisfy { $0.basis == "WEEKDAY" } ? "Usually on \(hours[0].startsAt.formatted(.dateTime.weekday(.wide)))s" : "Usually, next hours")
+            Text("Traffic Forecast")
                 .font(.footnote.weight(.semibold))
                 .foregroundColor(Brand.muted)
             HStack(spacing: 6) {
