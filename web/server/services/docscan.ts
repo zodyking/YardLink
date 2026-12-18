@@ -7,8 +7,10 @@ import { createInterface, type Interface } from 'node:readline'
 
 /**
  * Document-scan boundary: turns a phone photo of a paper document into a
- * clean, flat, evenly-lit "scanned" image — still a plain image (JPEG), so
- * it goes out over SMS/MMS the same way a photo always has. Runs the same
+ * page that looks like the original printout — found, flattened, straight,
+ * pure black on white at 300 DPI — as a lossless PNG (still a plain image,
+ * so it goes out over SMS/MMS like any photo), and wraps pages into a PDF
+ * on request. See server/docscan/docscan_worker.py. Runs the same
  * way OCR does (./openocr.ts): a persistent Python worker, JSON lines over
  * stdin/stdout, so the process — and anything it needs to warm up — is not
  * paid for on every photo.
@@ -16,17 +18,26 @@ import { createInterface, type Interface } from 'node:readline'
 
 export const DOCSCAN_ENGINE = 'docscan-classical'
 
+/** Why a capture should be retaken. */
+export type DocScanIssue = 'blurry' | 'glare' | 'low_resolution' | 'obstructed' | 'page_edges_not_found'
+
 export interface DocScanResult {
   ok: boolean
   image: Buffer | null
+  /** image/png for a cleaned page; image/jpeg for a photo that only got its band. */
+  mimeType: string
   engine: string
   engineVersion: string | null
   width: number | null
   height: number | null
-  boundary: 'perspective' | 'deskew' | 'scanner' | null
+  /** How the page was found, e.g. "perspective+dewarp" or "scanner". */
+  boundary: string | null
+  issues: DocScanIssue[]
   latencyMs: number
   error?: string
 }
+
+const KNOWN_ISSUES: readonly DocScanIssue[] = ['blurry', 'glare', 'low_resolution', 'obstructed', 'page_edges_not_found']
 
 export interface DocScanCaptionField {
   label: string
@@ -94,80 +105,115 @@ class DocScanWorker {
     }
   }
 
+  /** The running engine's version, or null when the worker can't be reached. */
+  async engineVersion(): Promise<string | null> {
+    if (!workerPath()) return null
+    try {
+      const reply = await this.request({ cmd: 'ping' }, 20_000)
+      return typeof reply.engineVersion === 'string' ? reply.engineVersion : null
+    }
+    catch {
+      return null
+    }
+  }
+
   /**
    * Runs the restore pipeline once on a captured photo and returns the
-   * cleaned-up JPEG bytes. Never throws for an ordinary restore failure —
-   * callers should fall back to storing the original photo untouched
-   * rather than lose the driver's photo over a cleanup glitch.
+   * cleaned-up page. Never throws for an ordinary restore failure — callers
+   * fall back to storing the original photo untouched rather than lose the
+   * driver's photo over a cleanup glitch.
    */
   async restore(
     image: Buffer,
     options: {
-      quality?: number
       timeoutMs?: number
       /** Label/value pairs for the black band under the page. */
       caption?: DocScanCaptionField[]
       /** False adds only the band, leaving the photo itself as it is. */
       cleanup?: boolean
-      /** The page is already found and squared up; only clean it. */
+      /** The page is already found and squared up (the phone's scanner). */
       cropped?: boolean
+      /** An image this server stored before: already cropped, maybe captioned. */
+      legacy?: boolean
     } = {},
   ): Promise<DocScanResult> {
     const started = Date.now()
+    const cleanup = options.cleanup !== false
+    const mimeType = cleanup ? 'image/png' : 'image/jpeg'
+    const failed = (error: string): DocScanResult => ({
+      ok: false,
+      image: null,
+      mimeType,
+      engine: DOCSCAN_ENGINE,
+      engineVersion: null,
+      width: null,
+      height: null,
+      boundary: null,
+      issues: [],
+      latencyMs: Date.now() - started,
+      error,
+    })
     const dir = await mkdtemp(join(tmpdir(), 'docscan-'))
     const inPath = join(dir, `in.${imageExtension(image)}`)
-    const outPath = join(dir, 'out.jpg')
+    const outPath = join(dir, cleanup ? 'out.png' : 'out.jpg')
     try {
       await writeFile(inPath, image)
       const reply = await this.request(
         {
-          cmd: options.cleanup === false ? 'caption' : 'restore',
+          cmd: cleanup ? 'restore' : 'caption',
           image_path: inPath,
           out_path: outPath,
-          quality: options.quality ?? 90,
+          quality: 90,
           caption: options.caption?.length ? options.caption : undefined,
           cropped: options.cropped || undefined,
+          legacy: options.legacy || undefined,
         },
-        options.timeoutMs ?? 30_000,
+        // Flattening a 12 MP page takes a few seconds on one core.
+        options.timeoutMs ?? 60_000,
       )
-      if (!reply.ok) {
-        return {
-          ok: false,
-          image: null,
-          engine: DOCSCAN_ENGINE,
-          engineVersion: null,
-          width: null,
-          height: null,
-          boundary: null,
-          latencyMs: Date.now() - started,
-          error: typeof reply.error === 'string' ? reply.error : 'Document scan failed.',
-        }
-      }
+      if (!reply.ok) return failed(typeof reply.error === 'string' ? reply.error : 'Document scan failed.')
       const restored = await readFile(outPath)
-      const meta = (reply.meta ?? {}) as { boundary?: string }
+      const meta = (reply.meta ?? {}) as { boundary?: unknown, issues?: unknown }
       return {
         ok: true,
         image: restored,
+        mimeType,
         engine: typeof reply.engine === 'string' ? reply.engine : DOCSCAN_ENGINE,
         engineVersion: typeof reply.engineVersion === 'string' ? reply.engineVersion : null,
         width: typeof reply.width === 'number' ? reply.width : null,
         height: typeof reply.height === 'number' ? reply.height : null,
-        boundary: meta.boundary === 'perspective' || meta.boundary === 'deskew' || meta.boundary === 'scanner' ? meta.boundary : null,
+        boundary: typeof meta.boundary === 'string' ? meta.boundary : null,
+        issues: Array.isArray(meta.issues)
+          ? meta.issues.filter((issue): issue is DocScanIssue => (KNOWN_ISSUES as readonly unknown[]).includes(issue))
+          : [],
         latencyMs: Date.now() - started,
       }
     }
     catch (error) {
-      return {
-        ok: false,
-        image: null,
-        engine: DOCSCAN_ENGINE,
-        engineVersion: null,
-        width: null,
-        height: null,
-        boundary: null,
-        latencyMs: Date.now() - started,
-        error: error instanceof Error ? error.message : 'Document scan worker is not available.',
+      return failed(error instanceof Error ? error.message : 'Document scan worker is not available.')
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  /** Pages wrapped into one PDF at their own resolution, losslessly (img2pdf). */
+  async pdf(pages: Buffer[], options: { dpi?: number, timeoutMs?: number } = {}): Promise<Buffer> {
+    const dir = await mkdtemp(join(tmpdir(), 'docscan-pdf-'))
+    try {
+      const paths: string[] = []
+      for (const [index, page] of pages.entries()) {
+        const path = join(dir, `page-${index}.${imageExtension(page)}`)
+        await writeFile(path, page)
+        paths.push(path)
       }
+      const outPath = join(dir, 'out.pdf')
+      const reply = await this.request(
+        { cmd: 'pdf', image_paths: paths, out_path: outPath, dpi: options.dpi ?? 300 },
+        options.timeoutMs ?? 30_000,
+      )
+      if (!reply.ok) throw new Error(typeof reply.error === 'string' ? reply.error : 'The PDF could not be made.')
+      return await readFile(outPath)
     }
     finally {
       await rm(dir, { recursive: true, force: true })

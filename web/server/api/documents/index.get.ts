@@ -40,6 +40,7 @@ export default defineEventHandler(async (event) => {
       tripId: documents.tripId,
       containerId: documents.containerId,
       createdAt: documents.createdAt,
+      scanIssues: documents.scanIssues,
     })
     .from(documents)
     .where(and(...filters))

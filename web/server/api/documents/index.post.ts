@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { DOCUMENT_CATEGORIES, DOCUMENT_SCAN_CATEGORIES } from '#shared/utils/domain'
+import { DOCUMENT_CATEGORIES } from '#shared/utils/domain'
 import { chassis, containers, documents, locations, trips } from '../../database/schema'
 import { and, eq, isNull } from 'drizzle-orm'
-import { useDocScanWorker } from '../../services/docscan'
-import { documentCaption } from '../../services/document-caption'
+import { capturedPhotoName, isScannedCategory, nameForMime, scanDocumentPage } from '../../services/document-scan'
 import { assertUploadAllowed, buildStorageKey, useObjectStorage } from '../../services/storage'
 import { requireAuth } from '../../utils/session'
 
@@ -31,6 +30,7 @@ const returnedColumns = {
   tripId: documents.tripId,
   containerId: documents.containerId,
   createdAt: documents.createdAt,
+  scanIssues: documents.scanIssues,
 }
 
 const DATA_URL_RE = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/
@@ -72,26 +72,10 @@ export default defineEventHandler(async (event) => {
   await owned(chassis, chassisId)
   await owned(locations, body.locationId)
 
-  // A paper form photographed (not a photo of equipment) gets cleaned up
-  // once, here, before it is ever stored: found on the page, squared up,
-  // de-shadowed and pushed to black ink on white so it reads like a scan.
-  // Under it goes the black band work asks for: container, chassis, date
-  // and customer. Still just a JPEG afterward, so it goes out over SMS/MMS
-  // like any photo. Best-effort: if the cleanup fails the band still goes on
-  // the photo as taken, and if even that fails the original is stored.
-  if (mimeType.startsWith('image/') && (DOCUMENT_SCAN_CATEGORIES as readonly string[]).includes(body.category)) {
-    const caption = await documentCaption(db, auth.companyId, { tripId: body.tripId, containerId, chassisId })
-    const scanner = useDocScanWorker()
-    let scanned = await scanner.restore(bytes, { caption, cropped: body.cropped })
-    if (!scanned.ok && caption.length) scanned = await scanner.restore(bytes, { caption, cleanup: false })
-    if (scanned.ok && scanned.image) {
-      bytes = scanned.image
-      mimeType = 'image/jpeg'
-    }
-  }
-
   // The same picture saved twice — a double tap, a retried upload — is the
-  // same document. Hand back the one already on file instead of a copy.
+  // same document. Hand back the one already on file instead of a copy. A
+  // scanned document is known by the photo as captured, checked before the
+  // scanner runs so a retry isn't cleaned up twice.
   const fingerprint = createHash('sha256').update(bytes).digest('hex')
   const sameSubject = containerId
     ? eq(documents.containerId, containerId)
@@ -112,18 +96,40 @@ export default defineEventHandler(async (event) => {
     if (twin) return { document: twin }
   }
 
-  // Keep the stored name's extension honest when scan cleanup re-encoded
-  // the photo as a JPEG — the bytes behind a ".png"/".heic" name would
-  // otherwise no longer match what the name claims.
-  const fileName = mimeType === 'image/jpeg' && !/\.jpe?g$/i.test(body.fileName)
-    ? `${body.fileName.replace(/\.[^.]+$/, '')}.jpg`
-    : body.fileName
+  // A paper form photographed (not a photo of equipment) is turned into its
+  // clean page — found, flattened, black on white at 300 DPI — with the black
+  // band under it work asks for: container, chassis, date and customer. The
+  // photo as captured is kept too, so the page can be redone as the scanner
+  // improves. Best-effort: if cleanup fails the band still goes on the photo,
+  // and if even that fails the original is stored as it came.
+  const original = isScannedCategory(body.category, mimeType) ? { bytes, mimeType } : null
+  let scanVersion: string | null = null
+  let scanIssues: string[] = []
+  if (original) {
+    const page = await scanDocumentPage(db, auth.companyId, {
+      bytes,
+      tripId: body.tripId,
+      containerId,
+      chassisId,
+      cropped: body.cropped,
+    })
+    if (page) {
+      bytes = page.bytes
+      mimeType = page.mimeType
+      scanVersion = page.scanVersion
+      scanIssues = page.issues
+    }
+  }
 
-  const stored = await useObjectStorage().put(
-    buildStorageKey(auth.companyId, body.category, fileName),
-    bytes,
-    mimeType,
-  )
+  // Keep the stored name's extension honest when the scanner re-encoded the
+  // photo (a PNG page, a captioned JPEG).
+  const fileName = original ? nameForMime(body.fileName, mimeType) : body.fileName
+
+  const storage = useObjectStorage()
+  const stored = await storage.put(buildStorageKey(auth.companyId, body.category, fileName), bytes, mimeType)
+  const originalStored = original && original.bytes !== bytes
+    ? await storage.put(buildStorageKey(auth.companyId, body.category, capturedPhotoName(body.fileName)), original.bytes, original.mimeType)
+    : null
 
   const [doc] = await db
     .insert(documents)
@@ -134,13 +140,16 @@ export default defineEventHandler(async (event) => {
       mimeType,
       sizeBytes: stored.size,
       storageKey: stored.key,
-      checksum: stored.checksum,
+      checksum: original ? fingerprint : stored.checksum,
       tripId: body.tripId ?? null,
       containerId: containerId ?? null,
       chassisId: chassisId ?? null,
       locationId: body.locationId ?? null,
       ocrStatus: 'NOT_IMPLEMENTED',
       uploadedByUserId: auth.userId,
+      originalStorageKey: originalStored?.key ?? null,
+      scanVersion,
+      scanIssues,
     })
     .returning(returnedColumns)
 

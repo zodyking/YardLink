@@ -372,8 +372,32 @@ struct DocumentItem: Decodable, Identifiable, Hashable {
     let fileName: String
     let mimeType: String?
     let createdAt: Date?
+    /// Why the server's scanner suggests retaking the photo, if it does.
+    let scanIssues: [String]?
 
     var isImage: Bool { (mimeType ?? "").hasPrefix("image/") }
+
+    /// Paperwork the server cleans into a scanned page; it can also be had as a PDF.
+    var isScannedPaper: Bool {
+        isImage && ["BILL_OF_LADING", "EIR", "POD", "GATE_TICKET", "SCALE_TICKET", "DELIVERY_ORDER", "REPAIR_INVOICE", "CUSTOMS"]
+            .contains(category ?? "")
+    }
+
+    /// "Retake suggested: blurry and partly covered", or nil when the page is fine.
+    var retakeAdvice: String? {
+        let reasons = (scanIssues ?? []).compactMap { issue -> String? in
+            switch issue {
+            case "blurry": return "blurry"
+            case "glare": return "washed out by glare"
+            case "low_resolution": return "taken from too far away"
+            case "obstructed": return "partly covered"
+            case "page_edges_not_found": return "missing its edges"
+            default: return nil
+            }
+        }
+        guard !reasons.isEmpty else { return nil }
+        return "Retake suggested: " + ListFormatter.localizedString(byJoining: reasons)
+    }
 
     /// The name without its extension, which is what the driver named it.
     var title: String {

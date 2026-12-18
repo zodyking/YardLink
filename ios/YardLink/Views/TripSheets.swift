@@ -859,6 +859,11 @@ struct DocumentsSheet: View {
                         Text(DocumentKind.label(forCategory: file.category))
                             .font(.caption)
                             .foregroundColor(Brand.linkBlue)
+                        if let advice = file.retakeAdvice {
+                            Label(advice, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Brand.warn)
+                        }
                         if let taken = file.createdAt {
                             Text(taken.formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption2)
@@ -903,8 +908,12 @@ struct DocumentsSheet: View {
             taken: files.map(\.fileName)
         )
         do {
-            try await TripFiles.upload(image, named: name, kind: kind, to: scope, api: model.api, cropped: cropped)
+            let id = try await TripFiles.upload(image, named: name, kind: kind, to: scope, api: model.api, cropped: cropped)
             await load()
+            // Say right away when the page should be taken again.
+            if let advice = files.first(where: { $0.id == id })?.retakeAdvice {
+                errorMessage = "\(advice). Tap Add Document to take it again, then remove this one."
+            }
         } catch {
             errorMessage = model.handle(error)
         }
@@ -942,6 +951,8 @@ struct DocumentViewer: View {
     let file: DocumentItem
 
     @State private var image: UIImage?
+    /// The scanned page as a PDF, ready to share (paperwork only).
+    @State private var pdf: URL?
     @State private var zoom: CGFloat = 1
     @State private var committed: CGFloat = 1
     @State private var failed = false
@@ -981,8 +992,21 @@ struct DocumentViewer: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if let image {
-                        ShareLink(item: Image(uiImage: image), preview: SharePreview(file.title, image: Image(uiImage: image))) {
-                            Image(systemName: "square.and.arrow.up")
+                        if let pdf {
+                            Menu {
+                                ShareLink(item: pdf) {
+                                    Label("Share as PDF", systemImage: "doc.richtext")
+                                }
+                                ShareLink(item: Image(uiImage: image), preview: SharePreview(file.title, image: Image(uiImage: image))) {
+                                    Label("Share Picture", systemImage: "photo")
+                                }
+                            } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                        } else {
+                            ShareLink(item: Image(uiImage: image), preview: SharePreview(file.title, image: Image(uiImage: image))) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
                         }
                     }
                 }
@@ -995,6 +1019,9 @@ struct DocumentViewer: View {
             } else {
                 failed = true
             }
+            guard file.isScannedPaper, let data = try? await api.data("/api/documents/\(file.id)/pdf") else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(file.title).pdf")
+            if (try? data.write(to: url, options: .atomic)) != nil { pdf = url }
         }
     }
 }

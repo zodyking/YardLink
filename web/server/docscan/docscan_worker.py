@@ -1,74 +1,75 @@
 #!/usr/bin/env python3
 """Persistent document-scan worker (JSON lines on stdin/stdout).
 
-Turns a phone photo of a paper document into the crisp, flat, black-on-white
-look of a page that actually went through a scanner: find the page and
-square it up, correct a tilted frame, cancel shadows and uneven lighting,
-then push the paper to clean white and the ink to clean black. Pure
-OpenCV/NumPy — no model weights, no network, CPU-cheap — so it runs the same
-way the OpenOCR worker does (server/ocr/openocr_worker.py): one long-lived
-process reading requests and replying over stdout, started by
-server/services/docscan.ts.
+Turns a phone photograph of a paper document into a page that looks like the
+original printout: the sheet found and cut out of whatever it was lying on,
+curl and perspective flattened, form lines straightened, then rendered at
+300 DPI as pure black (#000000) ink on pure white (#FFFFFF) paper. Each step
+only moves, scales or classifies the photo's own pixels — nothing is redrawn,
+generated or "repaired", so text, signatures, stamps and barcodes are what the
+camera saw. Captures that are too blurry, too small, washed out by glare or
+partly covered are flagged for the driver to retake.
 
-The output is black ink on white paper (adaptive Sauvola thresholding). A
-color or gray photo of a paper document never reads as "a regular PDF" no
-matter how clean it is — every familiar scanned business document (BOL,
-EIR, gate ticket) is black ink on white paper. It is still
-just a plain image (JPEG) afterward, same as any other photo, so it goes
-out over SMS/MMS exactly as it did before.
+Everything is CPU-only, NumPy + OpenCV, no model weights:
 
-Two failure modes matter more than fine-tuning the "look": (1) the page-
-boundary detector locking onto the wrong rectangle — a shadow, a clipboard
-edge, a dashboard — and warping the photo into garbage, and (2) the
-thresholding finding nothing to work with (a near-uniform, out-of-focus,
-or otherwise unreadable frame) and returning a flat gray rectangle. Both
-are guarded here: boundary detection is gated on the candidate actually
-looking like a rectangular page (size and corner angles), and the final
-result is checked for implausible flatness before it is accepted —
-`restore_document_photo` raises rather than hand back something worse than
-the original photo, and the caller (server/services/docscan.ts, then
-server/api/documents/index.post.ts) falls back to storing the original
-photo untouched on any such failure.
+  * Page geometry: `dewarping/` (vendored PINTO0309/doc-dewarping, MIT) fits
+    a curved-page surface to the text lines and form rules and unrolls it;
+    the sheet itself is then found as the largest bright, colorless region
+    (so a clipboard clip, a sheet underneath or a busy desk don't hide it) and
+    each side snapped onto the real paper edge.
+  * Cleanup: the methods Leptonica is known for — background normalization
+    (estimate the paper's own shading at low resolution and divide it out)
+    and Sauvola adaptive binarization — written directly in OpenCV/NumPy so
+    the server needs no extra native library or bindings, then speck removal
+    by connected-component size.
+  * Output: a lossless grayscale PNG tagged 300 DPI (grays only on the thin
+    antialiased edge of each stroke), and on request a PDF wrapped around it
+    losslessly by img2pdf.
 
-This is deliberately a from-scratch classical pipeline rather than a port
-of ZZZHANG-jx/DocRes: DocRes is a real neural restoration model (Restormer,
-~CVPR 2024) with its own pretrained checkpoints hosted on OneDrive and a
-PyTorch/CUDA-leaning inference path, which is not something that can be
-verified or vendored correctly without actually running it against the real
-weights — something this environment cannot do (no network to fetch torch
-or the checkpoints, no GPU). A DocRes backend can still be dropped in later
-behind this exact same `restore` command/response shape, once it can be run
-and verified somewhere with the hardware and network it needs.
+One long-lived process answers requests from server/services/docscan.ts, so
+imports and warm-up are paid once, not per photo.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 
 import cv2
 import numpy as np
 
-ENGINE = 'docscan-classical'
-ENGINE_VERSION = '3.0'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# A page this skewed is almost certainly not actually tilted on purpose.
+from dewarping.dewarp import dewarp_image  # noqa: E402
+from dewarping.options import make_options  # noqa: E402
+
+ENGINE = 'docscan-classical'
+ENGINE_VERSION = '4.0'
+
+# Tilt the deskew pass will correct; past this it is more likely a page
+# photographed on purpose at an angle than a crooked shot.
 _MAX_DESKEW_DEG = 20.0
 _MIN_DESKEW_DEG = 0.3
-# Downscale very large phone photos before the expensive steps; a cleaned-up
-# document only needs to be sharp enough to read and to send by SMS/MMS.
-_MAX_WORKING_DIM = 3200
+
+# Phone photos are 12 MP and up; past this the geometry steps gain nothing.
+_MAX_WORKING_DIM = 4000
 
 # A detected quad outside this share of the frame is more likely noise (a
 # sticker, a shadow) or the frame's own border than an actual page.
 _MIN_QUAD_AREA_FRAC = 0.25
 _MAX_QUAD_AREA_FRAC = 0.97
-# A real page photographed at a normal angle has corners close to square;
-# a far more acute or obtuse "corner" usually means the contour is not
-# actually the page (part of a shadow, an overlapping object's edge).
+# A real page photographed at a normal angle has corners close to square.
 _MIN_CORNER_ANGLE_DEG = 65.0
 _MAX_CORNER_ANGLE_DEG = 115.0
+
+# 11 inches at 300 DPI: a letter page's long side. Pages are scaled to it,
+# but never enlarged more than twice — past that the detail isn't there.
+_TARGET_LONG_SIDE = 3300
+_MAX_UPSCALE = 2.0
+# Below this the page's own pixels can't carry fine print.
+_LOW_RESOLUTION_LONG_SIDE = 1500
 
 
 class RestoreQualityError(ValueError):
@@ -149,31 +150,63 @@ def _find_document_quad(bgr: np.ndarray) -> np.ndarray | None:
     return None
 
 
-def _find_paper_quad(bgr: np.ndarray) -> np.ndarray | None:
-    """The page as the largest bright, colorless region of the photo — the
-    sheet itself rather than its outline, so a clipboard clip across the
-    top, a second sheet underneath or a busy background doesn't hide it the
-    way it hides the page's edges. Corners come from the region's hull,
-    then each side is snapped onto the strongest paper-to-background edge
-    nearby (`_snap_sides`)."""
-    h, w = bgr.shape[:2]
-    scale = 800.0 / max(h, w)
-    small = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+def _paper_mask(small: np.ndarray) -> np.ndarray | None:
+    """Which pixels of a small copy of the photo are the sheet. Paper is
+    bright and colorless, but a shadow can make half of it darker than the
+    desk, so brightness alone isn't trusted: it only seeds GrabCut, which
+    then separates paper from surroundings by color and brightness together
+    and follows the sheet into its shadowed part."""
+    h, w = small.shape[:2]
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
-    value = cv2.GaussianBlur(hsv[:, :, 2], (0, 0), 3)
+    value = cv2.GaussianBlur(hsv[:, :, 2], (0, 0), 2)
     _, bright = cv2.threshold(value, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    mask = cv2.bitwise_and(bright, (hsv[:, :, 1] < 60).astype(np.uint8) * 255)
-    k = max(9, int(min(small.shape[:2]) * 0.03) | 1)
+    colorless = hsv[:, :, 1] < 45
+    seed = (bright > 0) & colorless
+    k = max(5, int(min(h, w) * 0.03) | 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
-    # Close fills the printing back in; open cuts thin bridges to other white things.
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    seed = cv2.morphologyEx(seed.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel) > 0
+
+    mask = np.full((h, w), cv2.GC_PR_BGD, np.uint8)
+    mask[(colorless & (value > 40))] = cv2.GC_PR_FGD
+    mask[seed] = cv2.GC_PR_FGD
+    core = cv2.erode(seed.astype(np.uint8), kernel, iterations=2) > 0
+    mask[core] = cv2.GC_FGD
+    band = max(2, int(min(h, w) * 0.015))
+    mask[:band, :] = cv2.GC_BGD
+    mask[-band:, :] = cv2.GC_BGD
+    mask[:, :band] = cv2.GC_BGD
+    mask[:, -band:] = cv2.GC_BGD
+    if not (mask == cv2.GC_FGD).any():
+        return None
+    try:
+        cv2.grabCut(small, mask, None, np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64), 4, cv2.GC_INIT_WITH_MASK)
+    except cv2.error:
+        return None
+    paper = ((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.uint8) * 255
+    # Close fills the printing back in; open cuts thin bridges to other things.
+    paper = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, kernel)
+    paper = cv2.morphologyEx(paper, cv2.MORPH_OPEN, kernel)
+    return paper
+
+
+def _find_paper_quad(bgr: np.ndarray) -> np.ndarray | None:
+    """The page as the sheet itself rather than its outline, so a clipboard
+    clip across the top, a sheet underneath or a busy background doesn't
+    hide it the way it hides the page's edges. Corners come from the
+    sheet's hull, then each side is snapped onto the strongest paper-to-
+    background edge nearby (`_snap_sides`)."""
+    h, w = bgr.shape[:2]
+    scale = 520.0 / max(h, w)
+    small = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    mask = _paper_mask(small)
+    if mask is None:
+        return None
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     if count < 2:
         return None
     biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     share = stats[biggest, cv2.CC_STAT_AREA] / float(small.shape[0] * small.shape[1])
-    if share < 0.2 or share > 0.98:
+    if share < 0.15 or share > 0.97:
         return None
     blob = (labels == biggest).astype(np.uint8) * 255
     contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -314,65 +347,27 @@ def _deskew_small_angle(bgr: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(bgr, matrix, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def _illumination_correct(gray: np.ndarray) -> np.ndarray:
-    """Estimate the paper's own shading with a morphological close (a
-    structuring element wide enough to erase text strokes but narrow enough
-    to leave the page's broad shadow/gradient intact), then divide it out.
-    Unlike a Gaussian blur, text does not drag the local background
-    estimate down near its own edges, so there is no halo — and dividing a
-    (now flat) background by itself leaves it sitting right at white,
-    which is what the contrast pass below needs to work with."""
-    k = max(21, (min(gray.shape[:2]) // 10) | 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    background = np.maximum(cv2.morphologyEx(gray.astype(np.float32), cv2.MORPH_CLOSE, kernel), 1.0)
-    corrected = cv2.divide(gray.astype(np.float32), background, scale=255.0)
-    return np.clip(corrected, 0, 255).astype(np.uint8)
 
+# ---- Reading the photo -----------------------------------------------------
 
-def _binarize(flat: np.ndarray) -> np.ndarray:
-    """Black ink on white paper, the way a scanner's document mode prints it:
-    Sauvola's adaptive threshold (Sauvola & Pietikäinen 2000, the standard
-    for document binarization) decides ink from paper against each pixel's
-    own neighbourhood, so faint print in a shadow still counts as ink and a
-    smudge of shading on paper still counts as paper. A narrow ramp around
-    the threshold, instead of a hard cut, keeps letters' edges smooth
-    rather than jagged."""
-    g = flat.astype(np.float64)
-    window = max(15, (min(g.shape[:2]) // 40) | 1)
-    mean = cv2.boxFilter(g, -1, (window, window), borderType=cv2.BORDER_REPLICATE)
-    square = cv2.boxFilter(g * g, -1, (window, window), borderType=cv2.BORDER_REPLICATE)
-    std = np.sqrt(np.maximum(square - mean * mean, 0.0))
-    threshold = mean * (1.0 + 0.18 * (std / 128.0 - 1.0))
-    ramp = 10.0
-    out = np.clip((g - threshold + ramp) / (2 * ramp), 0.0, 1.0) * 255.0
-    # Lone specks of sensor noise on the paper go; strokes stay.
-    return cv2.medianBlur(out.astype(np.uint8), 3)
-
-
-def _upscale_small_page(gray: np.ndarray) -> np.ndarray:
-    """A page that came out small (a far-off shot, a low-res upload) is
-    enlarged before thresholding so letters have enough pixels to keep
-    their shape."""
-    longest = max(gray.shape[:2])
-    if longest >= 2000:
-        return gray
-    factor = 2000.0 / longest
-    return cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
-
-
-def _assert_plausible_scan(result: np.ndarray) -> None:
-    """Catch the pipeline going badly wrong before handing back something
-    worse than the original photo: a mis-detected boundary warped to
-    garbage, or a frame (too dark, out of focus, nothing in it) the
-    contrast pass had nothing to work with, both tend to come out as a
-    near-uniform gray rectangle rather than a page with ink on it."""
-    std = float(result.std())
-    mean = float(result.mean())
-    if std < 8.0:
-        raise RestoreQualityError('the result is almost perfectly flat — the page was likely not found')
-    # A real form is mostly white paper, so only an all-white page fails.
-    if mean < 25.0 or mean > 253.5:
-        raise RestoreQualityError('the result is nearly all one tone')
+def load_image(path: str) -> np.ndarray:
+    """The photo upright, as BGR. Pillow applies the iPhone's orientation
+    tag and, with pillow-heif installed, reads HEIC; OpenCV is the fallback."""
+    try:
+        from PIL import Image, ImageOps
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+        except ImportError:
+            pass
+        with Image.open(path) as opened:
+            upright = ImageOps.exif_transpose(opened).convert('RGB')
+            return cv2.cvtColor(np.asarray(upright), cv2.COLOR_RGB2BGR)
+    except Exception:
+        image = cv2.imread(path, cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError('could not decode the image')
+        return image
 
 
 def _downscale_for_working(bgr: np.ndarray) -> np.ndarray:
@@ -384,33 +379,283 @@ def _downscale_for_working(bgr: np.ndarray) -> np.ndarray:
     return cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
 
 
-def restore_document_photo(bgr: np.ndarray, cropped: bool = False) -> tuple[np.ndarray, dict]:
-    """`cropped` is for a page the phone's own document scanner already
-    found and squared up: only the cleanup runs, since looking for a page
-    inside a page would crop to a table on it."""
-    working = _downscale_for_working(bgr)
-    quad = None
-    if not cropped:
-        quad = _find_paper_quad(working)
-        if quad is None:
-            quad = _find_document_quad(working)
-    if cropped:
-        page = working
-        applied = 'scanner'
-    elif quad is not None:
-        page = _trim(_warp_to_quad(working, quad))
-        applied = 'perspective'
-    else:
-        page = _deskew_small_angle(working)
-        applied = 'deskew'
+def strip_caption_band(bgr: np.ndarray) -> np.ndarray:
+    """A page saved earlier may already carry the black caption band; take
+    it off before cleaning the page again so it isn't doubled."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    dark = (gray < 40).mean(axis=1)
+    bottom = len(dark)
+    while bottom > 0 and dark[bottom - 1] > 0.8:
+        bottom -= 1
+    # Only a band of real height counts; a dark bottom margin of a few rows doesn't.
+    if len(dark) - bottom >= max(20, len(dark) // 40) and bottom > len(dark) // 2:
+        # The band's white text leaves a few lighter rows; step past the whole block.
+        return bgr[:bottom]
+    return bgr
 
-    gray = _upscale_small_page(cv2.cvtColor(page, cv2.COLOR_BGR2GRAY))
-    # Only a whisper of blur: enough to calm sensor grain, not to soften print.
-    gray = cv2.GaussianBlur(gray, (0, 0), 0.6)
-    flat = _illumination_correct(gray)
-    final = _binarize(flat)
-    _assert_plausible_scan(final)
-    return final, {'boundary': applied}
+
+# ---- Finding and flattening the page ---------------------------------------
+
+def _straightness(bgr: np.ndarray) -> float:
+    """How straight and square the page's lines are: dark ink pulled into
+    rows and columns. Straight rules and text lines pile up into sharp peaks
+    in the row and column sums; curled ones smear out. Higher is straighter."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    scale = 900.0 / max(gray.shape[:2])
+    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    ink = cv2.adaptiveThreshold(gray, 1, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 12).astype(np.float32)
+    total = float(ink.sum()) or 1.0
+    rows, cols = ink.sum(axis=1) / total, ink.sum(axis=0) / total
+    return float((rows ** 2).sum() * len(rows) + (cols ** 2).sum() * len(cols))
+
+
+def _flatten(page: np.ndarray) -> tuple[np.ndarray, bool]:
+    """The cropped page with curl unrolled by the vendored dewarper, kept
+    only when it makes the page's lines measurably straighter — a flat page
+    stays exactly as it was."""
+    try:
+        result = dewarp_image(page, use_line_term=True, debug=False, opts=make_options('default'))
+    except Exception:
+        return page, False
+    if result.params is None:
+        return page, False
+    out = result.rectified
+    in_aspect = page.shape[0] / page.shape[1]
+    if not 0.75 < (out.shape[0] / out.shape[1]) / in_aspect < 1.33:
+        return page, False
+    # The unrolled page can pick up a slip of background at its rim; find
+    # the sheet again inside it.
+    quad = _find_paper_quad(out)
+    if quad is not None:
+        out = _trim(_warp_to_quad(out, quad))
+    if _straightness(out) < _straightness(page) * 1.03:
+        return page, False
+    return out, True
+
+
+def locate_page(bgr: np.ndarray, cropped: bool, edge_fallback: bool) -> tuple[np.ndarray, str | None]:
+    """The page alone, squared up and flattened, and how it was found."""
+    if cropped:
+        # The phone's own scanner already cut the page out and squared it.
+        page, label = bgr, 'scanner'
+    else:
+        quad = _find_paper_quad(bgr)
+        if quad is None and edge_fallback:
+            quad = _find_document_quad(bgr)
+        if quad is not None:
+            page, label = _trim(_warp_to_quad(bgr, quad)), 'perspective'
+        else:
+            # No sheet edge in sight: the page fills the frame.
+            page, label = bgr, None
+    page, flattened = _flatten(page)
+    if flattened:
+        label = f'{label or "frame"}+dewarp'
+    return page, label
+
+
+# ---- Cleanup: background, black and white, specks --------------------------
+
+def _background_normalize(gray: np.ndarray) -> np.ndarray:
+    """Leptonica-style background normalization: estimate the paper's own
+    brightness everywhere (closing erases the ink; done at low resolution
+    since shading is smooth), then divide it out so all paper sits at white
+    whatever the shadows and lighting were."""
+    h, w = gray.shape[:2]
+    small_scale = 600.0 / max(h, w)
+    small = cv2.resize(gray, (max(1, int(w * small_scale)), max(1, int(h * small_scale))), interpolation=cv2.INTER_AREA)
+    k = max(9, (min(small.shape[:2]) // 25) | 1)
+    background = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    background = cv2.GaussianBlur(background, (0, 0), k / 3)
+    background = cv2.resize(background, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    flat = gray.astype(np.float32) / np.maximum(background, 1.0) * 255.0
+    return np.clip(flat, 0, 255).astype(np.uint8)
+
+
+def _sauvola_threshold(g: np.ndarray, window: int, k: float) -> np.ndarray:
+    mean = cv2.boxFilter(g, cv2.CV_32F, (window, window), borderType=cv2.BORDER_REPLICATE)
+    square = cv2.boxFilter(g * g, cv2.CV_32F, (window, window), borderType=cv2.BORDER_REPLICATE)
+    std = np.sqrt(np.maximum(square - mean * mean, 0.0))
+    return mean * (1.0 + k * (std / 128.0 - 1.0))
+
+
+def _black_and_white(flat: np.ndarray) -> np.ndarray:
+    """Sauvola adaptive binarization: ink is what is darker than its own
+    neighbourhood by enough, so faint print and pencil count while paper
+    grain doesn't. The threshold is held between bounds so clean paper is
+    never ink and solid ink is never paper, and a narrow ramp around it
+    leaves each stroke's edge antialiased. Everything else snaps to pure
+    #FFFFFF or #000000."""
+    g = flat.astype(np.float32)
+    window = max(31, int(max(g.shape[:2]) * 0.02)) | 1
+    threshold = np.clip(_sauvola_threshold(g, window, 0.25), 120.0, 215.0)
+    ramp = 12.0
+    out = np.clip((g - threshold + ramp) / (2.0 * ramp), 0.0, 1.0) * 255.0
+    out[out >= 200.0] = 255.0
+    out[out <= 55.0] = 0.0
+    return out.astype(np.uint8)
+
+
+def _despeckle(bw: np.ndarray, dpi: float) -> tuple[np.ndarray, bool]:
+    """Drop isolated specks too small to be print (dust, sensor noise),
+    slivers of background left along the rim, and solid dark masses
+    reaching in from the page's edge — a clipboard clip,
+    a thumb, the edge of something lying on the page. The latter means part
+    of the page was covered, so it is reported for a retake."""
+    ink = (bw < 128).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    h, w = bw.shape[:2]
+    speck = max(4, int(6 * (dpi / 300.0) ** 2))
+    thick = 0.02 * min(h, w)
+    remove = np.zeros(count, dtype=bool)
+    obstructed = False
+    for i in range(1, count):
+        x, y, bw_, bh, area = stats[i]
+        if area <= speck and max(bw_, bh) <= 4:
+            remove[i] = True
+            continue
+        touches = x == 0 or y == 0 or x + bw_ >= w or y + bh >= h
+        # A sliver of background, the sheet's own edge or a curled edge's
+        # shadow along the rim: lying entirely in the outer margin, and
+        # either touching the edge or running along much of the side.
+        band_x, band_y = 0.04 * w, 0.04 * h
+        side = x + bw_ <= band_x or x >= w - band_x
+        top_bottom = y + bh <= band_y or y >= h - band_y
+        if (side or top_bottom) and (touches or (side and bh > 0.1 * h) or (top_bottom and bw_ > 0.1 * w)):
+            remove[i] = True
+            continue
+    out = bw.copy()
+    if remove.any():
+        out[remove[labels]] = 255
+
+    # Something lying on the page and reaching in from its edge — a clipboard
+    # clip, a thumb — is far thicker than any pen stroke or printed rule, so
+    # an opening with a kernel wider than print keeps only such masses. They
+    # can be joined to the form's own lines, so only the solid mass goes,
+    # never the whole connected mark.
+    k = max(9, int(thick * 0.6)) | 1
+    solid = cv2.morphologyEx((out < 128).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
+    margin = np.zeros((h, w), dtype=bool)
+    mx, my = int(0.04 * w), int(0.04 * h)
+    margin[:my, :] = margin[-my:, :] = True
+    margin[:, :mx] = margin[:, -mx:] = True
+    for i in range(1, count):
+        x, y, bw_, bh, area = stats[i]
+        blob = labels == i
+        if not (x == 0 or y == 0 or x + bw_ >= w or y + bh >= h):
+            # A heavy band lying wholly in the outer margin is the sheet's
+            # rim or its shadow, not print.
+            if not (blob & ~margin).any():
+                out[blob] = 255
+            continue
+        inside = blob & ~margin
+        if inside.sum() < 0.0005 * h * w:
+            # Just the rim: the sheet's edge or its shadow.
+            out[blob] = 255
+            continue
+        grown = cv2.dilate(blob.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        out[grown & (out < 128)] = 255
+        obstructed = True
+    return out, obstructed
+
+
+# ---- Capture quality --------------------------------------------------------
+
+def _assess(page: np.ndarray, working_long_side: int, check_glare: bool) -> list[str]:
+    """Reasons the driver should retake the photo, if any."""
+    issues: list[str] = []
+    gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY) if page.ndim == 3 else page
+    if max(gray.shape[:2]) < _LOW_RESOLUTION_LONG_SIDE or working_long_side < _LOW_RESOLUTION_LONG_SIDE:
+        issues.append('low_resolution')
+    # Focus: the strength of fine detail at a fixed size, measured only where
+    # there is detail (blank paper is smooth whether in focus or not).
+    scale = 1600.0 / max(gray.shape[:2])
+    probe = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    laplace = np.abs(cv2.Laplacian(probe, cv2.CV_32F))
+    detail = laplace[laplace > 4]
+    if detail.size < probe.size * 0.005 or float(np.percentile(detail, 95)) < 22:
+        issues.append('blurry')
+    # Glare: a large blown-out hotspot (camera clipped at white) on paper
+    # that is otherwise darker. Paper that is simply bright all over, or a
+    # page already cleaned to white, is not glare.
+    if check_glare:
+        blown = (probe >= 252).astype(np.uint8)
+        count, _, stats, _ = cv2.connectedComponentsWithStats(blown)
+        if count > 1 and stats[1:, cv2.CC_STAT_AREA].max() > 0.04 * probe.size and blown.mean() < 0.5:
+            issues.append('glare')
+    return issues
+
+
+def _assert_plausible_scan(result: np.ndarray) -> None:
+    """A mis-found page or an empty frame comes out near-uniform; better to
+    keep the photo as taken than store that."""
+    if float(result.std()) < 8.0:
+        raise RestoreQualityError('the result is almost perfectly flat — the page was likely not found')
+    mean = float(result.mean())
+    if mean < 25.0 or mean > 254.0:
+        raise RestoreQualityError('the result is nearly all one tone')
+
+
+# ---- The whole pass ---------------------------------------------------------
+
+def restore_document_photo(bgr: np.ndarray, cropped: bool = False, legacy: bool = False) -> tuple[np.ndarray, dict]:
+    """`cropped`: the phone's own document scanner already cut the page out.
+    `legacy`: an image this server stored earlier (already cropped, maybe
+    already captioned) rather than a fresh photo — the edge-only page finder
+    is skipped there, since inside a page it would lock onto a table."""
+    working = _downscale_for_working(bgr)
+    if legacy:
+        working = strip_caption_band(working)
+    page, boundary = locate_page(working, cropped=cropped, edge_fallback=not legacy)
+    page = _deskew_small_angle(page)
+
+    issues = _assess(page, max(working.shape[:2]), check_glare=not (cropped or legacy))
+    if boundary in (None, 'frame+dewarp') and not cropped and not legacy:
+        issues.append('page_edges_not_found')
+
+    gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY) if page.ndim == 3 else page
+    flat = _background_normalize(gray)
+    long_side = max(flat.shape[:2])
+    scale = min(_TARGET_LONG_SIDE / long_side, _MAX_UPSCALE)
+    if abs(scale - 1.0) > 0.01:
+        flat = cv2.resize(
+            flat, None, fx=scale, fy=scale,
+            interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA,
+        )
+    dpi = max(flat.shape[:2]) / 11.0
+    bw = _black_and_white(flat)
+    bw, obstructed = _despeckle(bw, dpi)
+    if obstructed:
+        issues.append('obstructed')
+    _assert_plausible_scan(bw)
+    return bw, {'boundary': boundary, 'dpi': int(round(min(dpi, 600))), 'issues': issues}
+
+
+def write_image(path: str, image: np.ndarray, dpi: int, quality: int) -> None:
+    """PNG (lossless, tagged with its DPI) for a cleaned page; JPEG otherwise."""
+    from PIL import Image
+    if image.ndim == 3 and np.array_equal(image[:, :, 0], image[:, :, 1]) and np.array_equal(image[:, :, 1], image[:, :, 2]):
+        # A black-and-white page with its band: one channel is all it needs.
+        image = image[:, :, 0]
+    rgb = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    picture = Image.fromarray(rgb)
+    if path.lower().endswith('.png'):
+        picture.save(path, format='PNG', dpi=(dpi, dpi), compress_level=6)
+    else:
+        picture.save(path, format='JPEG', quality=quality, dpi=(dpi, dpi))
+
+
+def write_pdf(image_paths: list[str], out_path: str, dpi: int) -> None:
+    """A PDF page per image at the given DPI. img2pdf embeds PNG and JPEG
+    data as-is (no re-encoding); Pillow is the fallback if it is missing."""
+    try:
+        import img2pdf
+        with open(out_path, 'wb') as handle:
+            handle.write(img2pdf.convert(image_paths, layout_fun=img2pdf.get_fixed_dpi_layout_fun((dpi, dpi))))
+    except ImportError:
+        from PIL import Image
+        pages = [Image.open(p).convert('L') for p in image_paths]
+        pages[0].save(out_path, format='PDF', resolution=float(dpi), save_all=True, append_images=pages[1:])
 
 
 # ---- Caption band -----------------------------------------------------------
@@ -482,14 +727,39 @@ def add_caption_band(image: np.ndarray, fields: list[dict]) -> np.ndarray:
     return cv2.cvtColor(combined, cv2.COLOR_RGB2BGR)
 
 
+
 def _reply(payload: dict) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + '\n')
     sys.stdout.flush()
 
 
+def _handle(req: dict) -> dict:
+    cmd = req.get('cmd') or 'restore'
+    out_path = req.get('out_path')
+    if cmd == 'pdf':
+        paths = req.get('image_paths') or []
+        if not paths or not out_path:
+            raise ValueError('image_paths and out_path are required')
+        write_pdf(paths, out_path, int(req.get('dpi') or 300))
+        return {}
+
+    image_path = req.get('image_path')
+    if not image_path or not out_path:
+        raise ValueError('image_path and out_path are required')
+    src = load_image(image_path)
+    if cmd == 'caption':
+        # The photo as taken, with only the band added under it.
+        result, meta = src, {'boundary': None, 'dpi': 72, 'issues': []}
+    else:
+        result, meta = restore_document_photo(src, cropped=bool(req.get('cropped')), legacy=bool(req.get('legacy')))
+    if req.get('caption'):
+        result = add_caption_band(result, req['caption'])
+    write_image(out_path, result, meta['dpi'], int(req.get('quality') or 90))
+    return {'width': int(result.shape[1]), 'height': int(result.shape[0]), 'meta': meta}
+
+
 def main() -> int:
     _reply({'ok': True, 'event': 'ready', 'engine': ENGINE, 'engineVersion': _version()})
-
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -499,55 +769,18 @@ def main() -> int:
         except Exception as error:
             _reply({'ok': False, 'error': f'invalid request: {error}'})
             continue
-
         req_id = req.get('id')
         cmd = req.get('cmd') or 'restore'
-
         if cmd in ('quit', 'exit'):
             _reply({'ok': True, 'id': req_id, 'event': 'bye'})
             return 0
-
         if cmd in ('ping', 'health'):
             _reply({'ok': True, 'id': req_id, 'event': 'pong', 'engine': ENGINE, 'engineVersion': _version()})
             continue
-
-        image_path = req.get('image_path')
-        out_path = req.get('out_path')
-        if not image_path or not out_path:
-            _reply({'ok': False, 'id': req_id, 'error': 'image_path and out_path are required'})
-            continue
-
         try:
-            src = cv2.imread(image_path, cv2.IMREAD_COLOR)
-            if src is None:
-                raise ValueError('could not decode the image')
-            if cmd == 'caption':
-                result, meta = src, {'boundary': None}
-            else:
-                result, meta = restore_document_photo(src, cropped=bool(req.get('cropped')))
-            if req.get('caption'):
-                result = add_caption_band(result, req['caption'])
-            quality = int(req.get('quality') or 90)
-            ok = cv2.imwrite(out_path, result, [cv2.IMWRITE_JPEG_QUALITY, quality])
-            if not ok:
-                raise ValueError('could not write the restored image')
-            _reply({
-                'ok': True,
-                'id': req_id,
-                'engine': ENGINE,
-                'engineVersion': _version(),
-                'width': int(result.shape[1]),
-                'height': int(result.shape[0]),
-                'meta': meta,
-            })
+            _reply({'ok': True, 'id': req_id, 'engine': ENGINE, 'engineVersion': _version(), **_handle(req)})
         except Exception as error:
-            _reply({
-                'ok': False,
-                'id': req_id,
-                'error': str(error),
-                'trace': traceback.format_exc()[-2000:],
-            })
-
+            _reply({'ok': False, 'id': req_id, 'error': str(error), 'trace': traceback.format_exc()[-2000:]})
     return 0
 
 

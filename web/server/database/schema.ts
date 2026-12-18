@@ -724,6 +724,12 @@ export const documents = pgTable('documents', {
   storageKey: text('storage_key').notNull(),
   thumbnailKey: text('thumbnail_key'),
   checksum: text('checksum'),
+  /** The photo as captured, kept for paperwork the scanner cleaned up so it can be cleaned again. */
+  originalStorageKey: text('original_storage_key'),
+  /** Scanner engine version that produced the stored page; older pages are redone in the background. */
+  scanVersion: text('scan_version'),
+  /** Why the scanner suggests retaking the photo (blurry, glare, obstructed…). */
+  scanIssues: jsonb('scan_issues').$type<string[]>().notNull().default([]),
 
   containerId: uuid('container_id'),
   tripId: uuid('trip_id'),

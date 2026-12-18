@@ -64,6 +64,8 @@ RUN groupadd --system --gid 1001 nodejs \
     opencv-python-headless \
     numpy \
     pillow \
+    pillow-heif \
+    img2pdf \
   && mkdir -p /opt/openocr \
   && wget -q -O /opt/openocr/openocr_det_model.onnx \
     https://github.com/Topdu/OpenOCR/releases/download/develop0.0.1/openocr_det_model.onnx \
@@ -79,7 +81,7 @@ COPY --chown=nuxt:nodejs drizzle ./migrator/drizzle
 COPY --chown=nuxt:nodejs docker/migrate.mjs ./migrator/migrate.mjs
 COPY --chown=nuxt:nodejs docker/entrypoint.sh ./entrypoint.sh
 COPY --chown=nuxt:nodejs server/ocr/openocr_worker.py /app/ocr/openocr_worker.py
-COPY --chown=nuxt:nodejs server/docscan/docscan_worker.py /app/docscan/docscan_worker.py
+COPY --chown=nuxt:nodejs server/docscan /app/docscan
 
 # /data holds uploaded photos and documents; the compose file mounts a volume
 # there, which inherits this ownership the first time it is created.

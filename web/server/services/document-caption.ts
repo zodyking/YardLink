@@ -7,13 +7,13 @@ import { companyTimezone } from './tasks'
 
 /**
  * What goes in the black band under a scanned document: container, chassis,
- * today's date (company time) and, when the move involves one, the customer.
+ * the capture date (company time) and, when the move involves one, the customer.
  * Each is left out when it isn't known.
  */
 export async function documentCaption(
   db: DbExecutor,
   companyId: string,
-  subject: { tripId?: string, containerId?: string, chassisId?: string },
+  subject: { tripId?: string, containerId?: string, chassisId?: string, at?: Date },
 ): Promise<DocScanCaptionField[]> {
   let { containerId, chassisId } = subject
 
@@ -51,7 +51,7 @@ export async function documentCaption(
     month: '2-digit',
     day: '2-digit',
     year: 'numeric',
-  }).format(new Date())
+  }).format(subject.at ?? new Date())
 
   const fields: DocScanCaptionField[] = []
   if (box?.number) fields.push({ label: 'Container', value: displayContainerNumber(box.number) })
