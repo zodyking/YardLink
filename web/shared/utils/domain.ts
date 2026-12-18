@@ -438,6 +438,7 @@ export const DOCUMENT_CATEGORIES = [
   'DAMAGE_REPORT',
   'REPAIR_INVOICE',
   'CUSTOMS',
+  'PARKING_VIOLATION',
   'PHOTO',
   'OTHER',
 ] as const
@@ -453,6 +454,7 @@ export const DOCUMENT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
   DAMAGE_REPORT: 'Damage report',
   REPAIR_INVOICE: 'Repair invoice',
   CUSTOMS: 'Customs document',
+  PARKING_VIOLATION: 'Parking violation',
   PHOTO: 'Photo',
   OTHER: 'Other',
 }
@@ -473,6 +475,7 @@ export const DOCUMENT_SCAN_CATEGORIES: readonly DocumentCategory[] = [
   'SCALE_TICKET',
   'REPAIR_INVOICE',
   'CUSTOMS',
+  'PARKING_VIOLATION',
 ]
 
 export const EXCEPTION_TYPES = [

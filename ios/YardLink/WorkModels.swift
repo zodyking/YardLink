@@ -383,7 +383,7 @@ struct DocumentItem: Decodable, Identifiable, Hashable {
 
     /// Paperwork the server cleans into a scanned page; it can also be had as a PDF.
     var isScannedPaper: Bool {
-        isImage && ["BILL_OF_LADING", "EIR", "POD", "GATE_TICKET", "SCALE_TICKET", "DELIVERY_ORDER", "REPAIR_INVOICE", "CUSTOMS"]
+        isImage && ["BILL_OF_LADING", "EIR", "POD", "GATE_TICKET", "SCALE_TICKET", "DELIVERY_ORDER", "REPAIR_INVOICE", "CUSTOMS", "PARKING_VIOLATION"]
             .contains(category ?? "")
     }
 

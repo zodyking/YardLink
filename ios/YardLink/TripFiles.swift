@@ -28,6 +28,7 @@ enum DocumentKind: String, CaseIterable, Identifiable {
     case pod = "POD"
     case gateTicket = "GATE_TICKET"
     case scaleTicket = "SCALE_TICKET"
+    case parkingViolation = "PARKING_VIOLATION"
     case other = "OTHER"
 
     var id: String { rawValue }
@@ -40,6 +41,7 @@ enum DocumentKind: String, CaseIterable, Identifiable {
         case .pod: return "Proof of Delivery"
         case .gateTicket: return "Gate Ticket"
         case .scaleTicket: return "Scale Ticket"
+        case .parkingViolation: return "Parking Violation"
         case .other: return "Other"
         }
     }
@@ -48,6 +50,7 @@ enum DocumentKind: String, CaseIterable, Identifiable {
         switch self {
         case .equipmentPhoto: return "shippingbox.fill"
         case .billOfLading, .eir, .pod, .gateTicket, .scaleTicket: return "doc.text.fill"
+        case .parkingViolation: return "exclamationmark.octagon.fill"
         case .other: return "paperclip"
         }
     }
@@ -58,7 +61,7 @@ enum DocumentKind: String, CaseIterable, Identifiable {
     /// "Other" catch-all both stay the literal photo that was taken.
     var isPaperDocument: Bool {
         switch self {
-        case .billOfLading, .eir, .pod, .gateTicket, .scaleTicket: return true
+        case .billOfLading, .eir, .pod, .gateTicket, .scaleTicket, .parkingViolation: return true
         case .equipmentPhoto, .other: return false
         }
     }
@@ -72,7 +75,8 @@ enum DocumentKind: String, CaseIterable, Identifiable {
         case .pod: return 3
         case .gateTicket: return 4
         case .scaleTicket: return 5
-        case .other: return 6
+        case .parkingViolation: return 6
+        case .other: return 7
         }
     }
 
@@ -94,6 +98,8 @@ enum DocumentKind: String, CaseIterable, Identifiable {
             return equipment.map { "Gate Ticket \($0)" } ?? "Gate Ticket"
         case .scaleTicket:
             return equipment.map { "Scale Ticket \($0)" } ?? "Scale Ticket"
+        case .parkingViolation:
+            return equipment.map { "Parking Violation \($0)" } ?? "Parking Violation"
         case .other:
             return equipment.map { "Document \($0)" } ?? "Document"
         }

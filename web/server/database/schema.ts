@@ -137,6 +137,7 @@ export const documentCategoryEnum = pgEnum('document_category', [
   'DAMAGE_REPORT',
   'REPAIR_INVOICE',
   'CUSTOMS',
+  'PARKING_VIOLATION',
   'PHOTO',
   'OTHER',
 ])
