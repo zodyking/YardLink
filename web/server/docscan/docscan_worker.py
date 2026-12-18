@@ -17,13 +17,13 @@ Everything is CPU-only, NumPy + OpenCV, no model weights:
     the sheet itself is then found as the largest bright, colorless region
     (so a clipboard clip, a sheet underneath or a busy desk don't hide it) and
     each side snapped onto the real paper edge.
-  * Cleanup: the methods Leptonica is known for — background normalization
-    (estimate the paper's own shading at low resolution and divide it out)
-    and Sauvola adaptive binarization — written directly in OpenCV/NumPy so
-    the server needs no extra native library or bindings, then speck removal
-    by connected-component size.
+  * Cleanup: background normalization (estimate the paper's own shading and
+    divide it out, as Leptonica does), then a per-area tone mapping that
+    sends paper to pure white and ink to solid black while every letter
+    keeps the shape the camera saw — no hard cut, so print never comes out
+    jagged or blobby — then speck removal by connected-component size.
   * Output: a lossless grayscale PNG tagged 300 DPI (grays only on the thin
-    antialiased edge of each stroke), and on request a PDF wrapped around it
+    antialiased rim of each stroke), and on request a PDF wrapped around it
     losslessly by img2pdf.
 
 One long-lived process answers requests from server/services/docscan.ts, so
@@ -46,7 +46,7 @@ from dewarping.dewarp import dewarp_image  # noqa: E402
 from dewarping.options import make_options  # noqa: E402
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '4.2'
+ENGINE_VERSION = '4.3'
 
 # Tilt the deskew pass will correct; past this it is more likely a page
 # photographed on purpose at an angle than a crooked shot.
@@ -474,54 +474,43 @@ def _background_normalize(gray: np.ndarray) -> np.ndarray:
     return np.clip(flat, 0, 255).astype(np.uint8)
 
 
-def _black_and_white(flat: np.ndarray) -> np.ndarray:
-    """Ink to pure #000000, paper to pure #FFFFFF, by hysteresis.
+def _scan_tone(flat: np.ndarray) -> np.ndarray:
+    """Paper to pure #FFFFFF, ink to solid #000000, each letter keeping the
+    shape the camera saw.
 
-    How dark the ink is varies across a page (a bold title, faint carbon
-    print, a pen signature), so the thresholds follow the local ink: each
-    area's darkest ink is measured, a pixel well into that is *strong* ink,
-    and a lighter pixel is kept as ink only where it joins strong ink. A
-    faint letter therefore comes out whole, edge to edge, while the grain of
-    paper and sensor — however dark it gets in a shadow — has no strong core
-    and drops out. A floor tied to the measured paper noise keeps blank
-    paper from ever producing ink. Stroke edges get one pixel of
-    antialiasing; everything else is pure black or pure white."""
-    darkness = 255.0 - cv2.GaussianBlur(flat, (0, 0), 1.0).astype(np.float32)
+    No pixel is forced to black or white by a cut — that is what made print
+    jagged or blobby. Instead each area gets its own tone mapping: its paper
+    level (with a margin over the paper's measured grain) becomes pure
+    white, its darkest nearby ink becomes pure black, and what lies between
+    keeps its place on that scale. Stroke cores land on black, paper and its
+    grain on white, and only the one-pixel rim of each stroke stays gray —
+    the smooth edge of printed text. Faint print is deepened by the same
+    rule, since its own area's darkest ink sets its black."""
+    g = flat.astype(np.float32)
+    darkness = 255.0 - g
 
-    # Paper's own noise: the spread of darkness over what is mostly paper.
+    # Paper's level and grain, from what is mostly paper.
     sample = darkness[::4, ::4]
-    centre = float(np.median(sample))
-    noise = max(2.0, 1.4826 * float(np.median(np.abs(sample - centre))))
+    paper = float(np.median(sample))
+    noise = max(1.5, 1.4826 * float(np.median(np.abs(sample - paper))))
 
-    # The ink each area holds: the darkest strokes nearby, spread smoothly.
-    h, w = darkness.shape[:2]
+    # The darkest ink each area holds, spread smoothly.
+    h, w = g.shape[:2]
     scale = 400.0 / max(h, w)
     small = cv2.resize(darkness, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
     reach = max(3, int(max(small.shape[:2]) * 0.03)) | 1
-    local_ink = cv2.dilate(small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
-    local_ink = cv2.GaussianBlur(local_ink, (0, 0), reach / 2.0)
-    local_ink = cv2.resize(local_ink, (w, h), interpolation=cv2.INTER_LINEAR)
+    ink = cv2.dilate(small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+    ink = cv2.GaussianBlur(ink, (0, 0), reach / 2.0)
+    ink = cv2.resize(ink, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    # Each stroke's edge sits at half its own darkness (the darkest pixel a
-    # stroke-width away), so faint print and bold print both keep their real
-    # thickness instead of thinning out or bleeding into the paper.
-    stroke = max(5, int(round(max(h, w) / 11.0 / 300.0 * 9))) | 1
-    peak = cv2.dilate(darkness, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (stroke, stroke)))
-    strong = darkness > np.maximum(8.0 * noise + centre, 0.3 * local_ink)
-    weak = (darkness > 0.5 * peak) & (darkness > 4.0 * noise + centre)
+    white = 255.0 - (paper + max(20.0, 4.5 * noise))
+    # Where an area holds no real ink, keep a wide range so grain isn't stretched into marks.
+    black = np.clip(255.0 - ink, 0.0, white - 70.0)
 
-    # Keep each patch of weak ink that holds strong ink.
-    count, labels = cv2.connectedComponents(weak.astype(np.uint8), connectivity=8)
-    has_core = np.zeros(count, dtype=bool)
-    has_core[np.unique(labels[strong])] = True
-    has_core[0] = False
-    ink = has_core[labels]
-
-    out = np.where(ink, 0, 255).astype(np.uint8)
-    out = cv2.GaussianBlur(out, (0, 0), 0.6)
-    out[out >= 200] = 255
-    out[out <= 55] = 0
-    return out
+    # A light unsharp mask restores the crispness the lens softened.
+    crisp = cv2.addWeighted(g, 1.4, cv2.GaussianBlur(g, (0, 0), 1.2), -0.4, 0)
+    level = np.clip((crisp - black) / (white - black), 0.0, 1.0)
+    return (np.power(level, 0.85) * 255.0).astype(np.uint8)
 
 
 def _despeckle(bw: np.ndarray, dpi: float) -> tuple[np.ndarray, bool]:
@@ -650,7 +639,7 @@ def restore_document_photo(bgr: np.ndarray, cropped: bool = False, legacy: bool 
             interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA,
         )
     dpi = max(flat.shape[:2]) / 11.0
-    bw = _black_and_white(flat)
+    bw = _scan_tone(flat)
     bw, obstructed = _despeckle(bw, dpi)
     if obstructed:
         issues.append('obstructed')
