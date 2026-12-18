@@ -4,6 +4,7 @@ import { DOCUMENT_CATEGORIES, DOCUMENT_SCAN_CATEGORIES } from '#shared/utils/dom
 import { chassis, containers, documents, locations, trips } from '../../database/schema'
 import { and, eq, isNull } from 'drizzle-orm'
 import { useDocScanWorker } from '../../services/docscan'
+import { documentCaption } from '../../services/document-caption'
 import { assertUploadAllowed, buildStorageKey, useObjectStorage } from '../../services/storage'
 import { requireAuth } from '../../utils/session'
 
@@ -48,21 +49,6 @@ export default defineEventHandler(async (event) => {
   let bytes = Buffer.from(match[2]!, 'base64')
   assertUploadAllowed(mimeType, bytes.byteLength)
 
-  // A paper form photographed (not a photo of equipment) gets cleaned up
-  // once, here, before it is ever stored — flattened, de-shadowed and
-  // sharpened so it reads like a scan rather than a snapshot. Still just a
-  // JPEG afterward: it goes out over SMS/MMS the same as any other photo.
-  // Best-effort: if the worker is unavailable or the photo is unusual
-  // enough to trip it up, the original photo is stored untouched rather
-  // than losing the capture over a cleanup failure.
-  if (mimeType.startsWith('image/') && (DOCUMENT_SCAN_CATEGORIES as readonly string[]).includes(body.category)) {
-    const scanned = await useDocScanWorker().restore(bytes)
-    if (scanned.ok && scanned.image) {
-      bytes = scanned.image
-      mimeType = 'image/jpeg'
-    }
-  }
-
   let { containerId, chassisId } = body
   if (body.tripId) {
     const [trip] = await db
@@ -83,6 +69,24 @@ export default defineEventHandler(async (event) => {
   await owned(containers, containerId)
   await owned(chassis, chassisId)
   await owned(locations, body.locationId)
+
+  // A paper form photographed (not a photo of equipment) gets cleaned up
+  // once, here, before it is ever stored: found on the page, squared up,
+  // de-shadowed and pushed to black ink on white so it reads like a scan.
+  // Under it goes the black band work asks for: container, chassis, date
+  // and customer. Still just a JPEG afterward, so it goes out over SMS/MMS
+  // like any photo. Best-effort: if the cleanup fails the band still goes on
+  // the photo as taken, and if even that fails the original is stored.
+  if (mimeType.startsWith('image/') && (DOCUMENT_SCAN_CATEGORIES as readonly string[]).includes(body.category)) {
+    const caption = await documentCaption(db, auth.companyId, { tripId: body.tripId, containerId, chassisId })
+    const scanner = useDocScanWorker()
+    let scanned = await scanner.restore(bytes, { caption })
+    if (!scanned.ok && caption.length) scanned = await scanner.restore(bytes, { caption, cleanup: false })
+    if (scanned.ok && scanned.image) {
+      bytes = scanned.image
+      mimeType = 'image/jpeg'
+    }
+  }
 
   // The same picture saved twice — a double tap, a retried upload — is the
   // same document. Hand back the one already on file instead of a copy.

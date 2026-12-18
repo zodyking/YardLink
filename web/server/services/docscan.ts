@@ -28,6 +28,11 @@ export interface DocScanResult {
   error?: string
 }
 
+export interface DocScanCaptionField {
+  label: string
+  value: string
+}
+
 export interface DocScanHealth {
   healthy: boolean
   engine: string
@@ -95,7 +100,17 @@ class DocScanWorker {
    * callers should fall back to storing the original photo untouched
    * rather than lose the driver's photo over a cleanup glitch.
    */
-  async restore(image: Buffer, options: { quality?: number, timeoutMs?: number } = {}): Promise<DocScanResult> {
+  async restore(
+    image: Buffer,
+    options: {
+      quality?: number
+      timeoutMs?: number
+      /** Label/value pairs for the black band under the page. */
+      caption?: DocScanCaptionField[]
+      /** False adds only the band, leaving the photo itself as it is. */
+      cleanup?: boolean
+    } = {},
+  ): Promise<DocScanResult> {
     const started = Date.now()
     const dir = await mkdtemp(join(tmpdir(), 'docscan-'))
     const inPath = join(dir, `in.${imageExtension(image)}`)
@@ -103,7 +118,13 @@ class DocScanWorker {
     try {
       await writeFile(inPath, image)
       const reply = await this.request(
-        { cmd: 'restore', image_path: inPath, out_path: outPath, quality: options.quality ?? 90 },
+        {
+          cmd: options.cleanup === false ? 'caption' : 'restore',
+          image_path: inPath,
+          out_path: outPath,
+          quality: options.quality ?? 90,
+          caption: options.caption?.length ? options.caption : undefined,
+        },
         options.timeoutMs ?? 30_000,
       )
       if (!reply.ok) {

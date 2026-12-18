@@ -51,7 +51,7 @@ import cv2
 import numpy as np
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '2.0'
+ENGINE_VERSION = '2.1'
 
 # A page this skewed is almost certainly not actually tilted on purpose.
 _MAX_DESKEW_DEG = 20.0
@@ -149,6 +149,125 @@ def _find_document_quad(bgr: np.ndarray) -> np.ndarray | None:
     return None
 
 
+def _find_paper_quad(bgr: np.ndarray) -> np.ndarray | None:
+    """The page as the largest bright, colorless region of the photo — the
+    sheet itself rather than its outline, so a clipboard clip across the
+    top, a second sheet underneath or a busy background doesn't hide it the
+    way it hides the page's edges. Corners come from the region's hull,
+    then each side is snapped onto the strongest paper-to-background edge
+    nearby (`_snap_sides`)."""
+    h, w = bgr.shape[:2]
+    scale = 800.0 / max(h, w)
+    small = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    value = cv2.GaussianBlur(hsv[:, :, 2], (0, 0), 3)
+    _, bright = cv2.threshold(value, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    mask = cv2.bitwise_and(bright, (hsv[:, :, 1] < 60).astype(np.uint8) * 255)
+    k = max(9, int(min(small.shape[:2]) * 0.03) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    # Close fills the printing back in; open cuts thin bridges to other white things.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if count < 2:
+        return None
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    share = stats[biggest, cv2.CC_STAT_AREA] / float(small.shape[0] * small.shape[1])
+    if share < 0.2 or share > 0.98:
+        return None
+    blob = (labels == biggest).astype(np.uint8) * 255
+    contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contour = max(contours, key=cv2.contourArea)
+    hull = cv2.convexHull(contour)
+    perimeter = cv2.arcLength(hull, True)
+    quad = None
+    for eps in np.linspace(0.01, 0.08, 15):
+        approx = cv2.approxPolyDP(hull, eps * perimeter, True)
+        if len(approx) == 4:
+            quad = approx
+            break
+    if quad is None:
+        quad = cv2.boxPoints(cv2.minAreaRect(contour)).reshape(4, 1, 2)
+    ordered = _order_quad(quad)
+    if any(a < 60 or a > 120 for a in _corner_angles_deg(ordered)):
+        return None
+    snapped = _snap_sides(bgr, ordered / scale)
+    if snapped is None or any(a < _MIN_CORNER_ANGLE_DEG or a > _MAX_CORNER_ANGLE_DEG for a in _corner_angles_deg(snapped)):
+        return (ordered / scale).astype(np.float32)
+    return snapped
+
+
+def _snap_sides(bgr: np.ndarray, quad: np.ndarray) -> np.ndarray | None:
+    """Move each side of a rough page outline onto the line, within a small
+    band and a few degrees of tilt, where paper meets background: bright
+    just inside, darker across a wide strip outside. The wide strip is what
+    keeps a printed table border (a thin dark rule on white) from passing
+    for the page's edge."""
+    h, w = bgr.shape[:2]
+    scale = 1000.0 / max(h, w)
+    small = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (0, 0), 1.5).astype(np.float32)
+    sh, sw = gray.shape
+    q = _order_quad(quad) * scale
+    center = q.mean(axis=0)
+    band = 0.06 * max(sh, sw)
+    ts = np.linspace(0.12, 0.88, 60)
+
+    def strip(points: np.ndarray, normal: np.ndarray, lo: float, hi: float) -> np.ndarray:
+        rows = []
+        for k in np.linspace(lo, hi, 5):
+            p = points + k * normal
+            xs = np.clip(p[:, 0].astype(int), 0, sw - 1)
+            ys = np.clip(p[:, 1].astype(int), 0, sh - 1)
+            rows.append(gray[ys, xs])
+        return np.mean(rows, axis=0)
+
+    lines = []
+    for i in range(4):
+        a, b = q[i], q[(i + 1) % 4]
+        length = float(np.linalg.norm(b - a))
+        if length < 10:
+            return None
+        along = (b - a) / length
+        inward = np.array([-along[1], along[0]])
+        if np.dot(center - (a + b) / 2, inward) < 0:
+            inward = -inward
+        best = None
+        for angle in np.radians(np.linspace(-4, 4, 9)):
+            c, s = np.cos(angle), np.sin(angle)
+            tilt = np.array([c * along[0] - s * along[1], s * along[0] + c * along[1]])
+            normal = np.array([-tilt[1], tilt[0]])
+            if np.dot(normal, inward) < 0:
+                normal = -normal
+            mid = (a + b) / 2
+            for offset in np.linspace(-band * 0.4, band, 50):
+                points = mid + offset * normal + np.outer((ts - 0.5) * length, tilt)
+                score = float(np.percentile(strip(points, normal, 2, 10) - strip(points, normal, -16, -3), 30))
+                if best is None or score > best[0]:
+                    best = (score, mid + offset * normal, tilt)
+        if best is None or best[0] < 12:
+            return None
+        lines.append(best)
+
+    corners = []
+    for i in range(4):
+        (_, p1, d1), (_, p2, d2) = lines[(i - 1) % 4], lines[i]
+        matrix = np.array([d1, -d2]).T
+        if abs(np.linalg.det(matrix)) < 1e-6:
+            return None
+        t = np.linalg.solve(matrix, p2 - p1)
+        corners.append(p1 + t[0] * d1)
+    return (_order_quad(np.array(corners, dtype=np.float32)) / scale).astype(np.float32)
+
+
+def _trim(page: np.ndarray, share: float = 0.008) -> np.ndarray:
+    """Shave a sliver off every side so a hair of background left at the
+    page's edge doesn't print as a dark border."""
+    h, w = page.shape[:2]
+    dy, dx = int(h * share), int(w * share)
+    return page[dy:h - dy, dx:w - dx] if dy and dx else page
+
+
 def _warp_to_quad(bgr: np.ndarray, quad: np.ndarray) -> np.ndarray:
     ordered = _order_quad(quad)
     (tl, tr, br, bl) = ordered
@@ -221,7 +340,10 @@ def _scan_contrast(flat: np.ndarray) -> np.ndarray:
     a gamma above 1 on top of that pulls mid-dark ink further down without
     also crushing a lighter mark — a stamp, a signature, pencil — the way a
     hard black/white threshold would erase it outright."""
-    lo, hi = np.percentile(flat, [2, 98])
+    # Paper is most of the page, so well below the top percentile is still
+    # paper: stretching from there sends the gray haze of a phone photo to
+    # the clean white of a scanner.
+    lo, hi = np.percentile(flat, [2, 75])
     span = max(hi - lo, 1.0)
     stretched = np.clip((flat.astype(np.float32) - lo) / span, 0, 1)
     curved = np.power(stretched, 1.25)
@@ -264,9 +386,11 @@ def _downscale_for_working(bgr: np.ndarray) -> np.ndarray:
 
 def restore_document_photo(bgr: np.ndarray) -> tuple[np.ndarray, dict]:
     working = _downscale_for_working(bgr)
-    quad = _find_document_quad(working)
+    quad = _find_paper_quad(working)
+    if quad is None:
+        quad = _find_document_quad(working)
     if quad is not None:
-        page = _warp_to_quad(working, quad)
+        page = _trim(_warp_to_quad(working, quad))
         applied = 'perspective'
     else:
         page = _deskew_small_angle(working)
@@ -279,6 +403,75 @@ def restore_document_photo(bgr: np.ndarray) -> tuple[np.ndarray, dict]:
     final = _sharpen_light(scanned)
     _assert_plausible_scan(final)
     return final, {'boundary': applied}
+
+
+# ---- Caption band -----------------------------------------------------------
+# Work asks for the container, chassis, date and customer on every document
+# photo. They go in a black band under the page (never over it), white text,
+# laid out as label-over-value cells across the full width.
+
+_FONT_DIRS = ('/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu')
+
+
+def _font(bold: bool, size: int):
+    from PIL import ImageFont
+    name = 'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'
+    for folder in _FONT_DIRS:
+        try:
+            return ImageFont.truetype(f'{folder}/{name}', size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def add_caption_band(image: np.ndarray, fields: list[dict]) -> np.ndarray:
+    """The page with a full-width black band under it holding each field as
+    a small label over a large value, white on black, wrapping onto a second
+    row when the page is too narrow for them all."""
+    from PIL import Image, ImageDraw
+    cells = [(str(f.get('label', '')).upper(), str(f.get('value', ''))) for f in fields if f.get('value')]
+    if not cells:
+        return image
+    rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB) if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    width = rgb.shape[1]
+    unit = max(14, width // 40)
+    label_font, value_font = _font(False, int(unit * 0.62)), _font(True, unit)
+    pad, gap = unit, int(unit * 1.6)
+
+    measure = ImageDraw.Draw(Image.new('RGB', (1, 1)))
+    def text_width(text: str, font) -> int:
+        box = measure.textbbox((0, 0), text, font=font)
+        return box[2] - box[0]
+
+    # Lay cells into rows that fit the width.
+    rows: list[list[tuple[str, str, int]]] = [[]]
+    used = 0
+    for label, value in cells:
+        cell = max(text_width(label, label_font), text_width(value, value_font))
+        if rows[-1] and used + gap + cell > width - 2 * pad:
+            rows.append([])
+            used = 0
+        used += (gap if rows[-1] else 0) + cell
+        rows[-1].append((label, value, cell))
+
+    label_h, value_h = int(unit * 0.62 * 1.25), int(unit * 1.25)
+    row_h = label_h + int(unit * 0.2) + value_h
+    band_h = pad * 2 + row_h * len(rows) + int(unit * 0.7) * (len(rows) - 1)
+    band = Image.new('RGB', (width, band_h), (0, 0, 0))
+    draw = ImageDraw.Draw(band)
+    y = pad
+    for row in rows:
+        # Spread the cells evenly across the band.
+        spare = (width - 2 * pad - sum(c for _, _, c in row)) / max(1, len(row) - 1) if len(row) > 1 else 0
+        x = float(pad)
+        for label, value, cell in row:
+            draw.text((x, y), label, font=label_font, fill=(190, 190, 190))
+            draw.text((x, y + label_h + int(unit * 0.2)), value, font=value_font, fill=(255, 255, 255))
+            x += cell + spare
+        y += row_h + int(unit * 0.7)
+
+    combined = np.vstack([rgb, np.array(band)])
+    return cv2.cvtColor(combined, cv2.COLOR_RGB2BGR)
 
 
 def _reply(payload: dict) -> None:
@@ -320,7 +513,12 @@ def main() -> int:
             src = cv2.imread(image_path, cv2.IMREAD_COLOR)
             if src is None:
                 raise ValueError('could not decode the image')
-            result, meta = restore_document_photo(src)
+            if cmd == 'caption':
+                result, meta = src, {'boundary': None}
+            else:
+                result, meta = restore_document_photo(src)
+            if req.get('caption'):
+                result = add_caption_band(result, req['caption'])
             quality = int(req.get('quality') or 90)
             ok = cv2.imwrite(out_path, result, [cv2.IMWRITE_JPEG_QUALITY, quality])
             if not ok:

@@ -55,6 +55,7 @@ RUN groupadd --system --gid 1001 nodejs \
     libglib2.0-0 \
     libgomp1 \
     ca-certificates \
+    fonts-dejavu-core \
     wget \
   && rm -rf /var/lib/apt/lists/* \
   && pip3 install --break-system-packages --no-cache-dir \
@@ -62,6 +63,7 @@ RUN groupadd --system --gid 1001 nodejs \
     onnxruntime \
     opencv-python-headless \
     numpy \
+    pillow \
   && mkdir -p /opt/openocr \
   && wget -q -O /opt/openocr/openocr_det_model.onnx \
     https://github.com/Topdu/OpenOCR/releases/download/develop0.0.1/openocr_det_model.onnx \
