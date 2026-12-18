@@ -820,6 +820,12 @@ export const fuelReceipts = pgTable('fuel_receipts', {
   /** Raw OCR transcript, kept so a bad read can be checked against the photo. */
   ocrText: text('ocr_text'),
   notes: text('notes'),
+  /** The photo as captured; the stored page is the scanner's clean copy of it. */
+  originalStorageKey: text('original_storage_key'),
+  /** Scanner engine version that produced the stored page; older ones are redone in the background. */
+  scanVersion: text('scan_version'),
+  /** Why the scanner suggests retaking the photo. */
+  scanIssues: jsonb('scan_issues').$type<string[]>().notNull().default([]),
   createdAt: utc('created_at').notNull().defaultNow(),
   updatedAt: utc('updated_at').notNull().defaultNow(),
   deletedAt: utc('deleted_at'),

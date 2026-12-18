@@ -1,10 +1,10 @@
 import { and, desc, eq, inArray, isNull, like, notInArray, or } from 'drizzle-orm'
 import { DOCUMENT_SCAN_CATEGORIES, type DocumentCategory } from '#shared/utils/domain'
-import { documents } from '../database/schema'
+import { documents, fuelReceipts } from '../database/schema'
 import type { DbExecutor } from '../utils/db'
 import { buildStorageKey, useObjectStorage } from './storage'
 import { documentCaption } from './document-caption'
-import { useDocScanWorker, type DocScanIssue } from './docscan'
+import { useDocScanWorker, type DocScanCaptionField, type DocScanIssue } from './docscan'
 
 export interface ScannedPage {
   bytes: Buffer
@@ -45,14 +45,27 @@ export async function scanDocumentPage(
     chassisId: input.chassisId ?? undefined,
     at: input.capturedAt,
   })
+  return cleanPage(input.bytes, { caption, cropped: input.cropped, legacy: input.legacy })
+}
+
+/**
+ * Any photographed page (paperwork, a fuel receipt) through the scanner,
+ * with an optional caption band. If the cleanup fails, a caption still goes
+ * on the photo as taken; null when there's nothing to show for it.
+ */
+export async function cleanPage(
+  bytes: Buffer,
+  options: { caption?: DocScanCaptionField[], cropped?: boolean, legacy?: boolean } = {},
+): Promise<ScannedPage | null> {
+  const caption = options.caption ?? []
   const scanner = useDocScanWorker()
-  const scanned = await scanner.restore(input.bytes, { caption, cropped: input.cropped, legacy: input.legacy })
+  const scanned = await scanner.restore(bytes, { caption, cropped: options.cropped, legacy: options.legacy })
   if (scanned.ok && scanned.image) {
     return { bytes: scanned.image, mimeType: scanned.mimeType, scanVersion: scanned.engineVersion, issues: scanned.issues }
   }
-  console.warn('[docscan] cleanup failed, captioning the photo as taken:', scanned.error)
-  if (!caption.length || input.legacy) return null
-  const captioned = await scanner.restore(input.bytes, { caption, cleanup: false })
+  console.warn('[docscan] cleanup failed:', scanned.error)
+  if (!caption.length || options.legacy) return null
+  const captioned = await scanner.restore(bytes, { caption, cleanup: false })
   if (!captioned.ok || !captioned.image) return null
   return { bytes: captioned.image, mimeType: captioned.mimeType, scanVersion: null, issues: [] }
 }
@@ -85,9 +98,13 @@ export function capturedPhotoName(fileName: string): string {
  * were redone.
  */
 export async function rescanStoredDocuments(db: DbExecutor, options: { pauseMs?: number } = {}): Promise<number> {
-  const scanner = useDocScanWorker()
-  const version = await scanner.engineVersion()
+  const version = await useDocScanWorker().engineVersion()
   if (!version) return 0
+  return await rescanDocuments(db, version, options.pauseMs ?? 500)
+    + await rescanFuelReceipts(db, version, options.pauseMs ?? 500)
+}
+
+async function rescanDocuments(db: DbExecutor, version: string, pauseMs: number): Promise<number> {
   const failedMark = `${version}-failed`
   const storage = useObjectStorage()
   let redone = 0
@@ -159,7 +176,131 @@ export async function rescanStoredDocuments(db: DbExecutor, options: { pauseMs?:
         await storage.delete(doc.storageKey).catch(() => undefined)
       }
       redone++
-      await new Promise(resolve => setTimeout(resolve, options.pauseMs ?? 500))
+      await new Promise(resolve => setTimeout(resolve, pauseMs))
     }
   }
+}
+
+/**
+ * Fuel receipts were stored as the photo taken, so each is its own captured
+ * photo: kept as the original, and the clean page made from it.
+ */
+async function rescanFuelReceipts(db: DbExecutor, version: string, pauseMs: number): Promise<number> {
+  const failedMark = `${version}-failed`
+  const storage = useObjectStorage()
+  let redone = 0
+  for (;;) {
+    const batch = await db
+      .select({
+        id: fuelReceipts.id,
+        companyId: fuelReceipts.companyId,
+        storageKey: fuelReceipts.storageKey,
+        originalStorageKey: fuelReceipts.originalStorageKey,
+      })
+      .from(fuelReceipts)
+      .where(and(
+        isNull(fuelReceipts.deletedAt),
+        like(fuelReceipts.mimeType, 'image/%'),
+        or(isNull(fuelReceipts.scanVersion), notInArray(fuelReceipts.scanVersion, [version, failedMark])),
+      ))
+      .orderBy(desc(fuelReceipts.purchasedAt))
+      .limit(10)
+    if (!batch.length) return redone
+
+    for (const receipt of batch) {
+      const original = receipt.originalStorageKey ?? receipt.storageKey
+      let page: ScannedPage | null = null
+      try {
+        page = await cleanPage(await storage.get(original))
+      }
+      catch (error) {
+        console.warn('[docscan] rescan could not read receipt', receipt.id, error instanceof Error ? error.message : error)
+      }
+      if (!page?.scanVersion) {
+        await db.update(fuelReceipts).set({ scanVersion: failedMark }).where(eq(fuelReceipts.id, receipt.id))
+        continue
+      }
+      const stored = await storage.put(buildStorageKey(receipt.companyId, 'fuel_receipt', 'receipt.png'), page.bytes, page.mimeType)
+      await db
+        .update(fuelReceipts)
+        .set({
+          storageKey: stored.key,
+          mimeType: page.mimeType,
+          sizeBytes: stored.size,
+          originalStorageKey: original,
+          scanVersion: page.scanVersion,
+          scanIssues: page.issues,
+        })
+        .where(eq(fuelReceipts.id, receipt.id))
+      if (receipt.storageKey !== original) await storage.delete(receipt.storageKey).catch(() => undefined)
+      redone++
+      await new Promise(resolve => setTimeout(resolve, pauseMs))
+    }
+  }
+}
+
+/**
+ * Replace a document's photo with a retake: cleaned and captioned like a
+ * new upload, the same document (links, kind, name) kept, and the files it
+ * replaces removed.
+ */
+export async function retakeDocumentPhoto(
+  db: DbExecutor,
+  companyId: string,
+  id: string,
+  input: { bytes: Buffer, mimeType: string, cropped?: boolean },
+) {
+  const [doc] = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, id), eq(documents.companyId, companyId), isNull(documents.deletedAt)))
+    .limit(1)
+  if (!doc) return null
+  const storage = useObjectStorage()
+  const scanned = isScannedCategory(doc.category, input.mimeType)
+    ? await scanDocumentPage(db, companyId, {
+        bytes: input.bytes,
+        tripId: doc.tripId,
+        containerId: doc.containerId,
+        chassisId: doc.chassisId,
+        capturedAt: doc.createdAt,
+        cropped: input.cropped,
+      })
+    : null
+  const bytes = scanned?.bytes ?? input.bytes
+  const mimeType = scanned?.mimeType ?? input.mimeType
+  const fileName = nameForMime(doc.fileName, mimeType)
+  const stored = await storage.put(buildStorageKey(companyId, doc.category, fileName), bytes, mimeType)
+  const original = scanned
+    ? await storage.put(buildStorageKey(companyId, doc.category, capturedPhotoName(doc.fileName)), input.bytes, input.mimeType)
+    : null
+  const [updated] = await db
+    .update(documents)
+    .set({
+      storageKey: stored.key,
+      fileName,
+      mimeType,
+      sizeBytes: stored.size,
+      checksum: stored.checksum,
+      thumbnailKey: null,
+      originalStorageKey: original?.key ?? null,
+      scanVersion: scanned?.scanVersion ?? null,
+      scanIssues: scanned?.issues ?? [],
+    })
+    .where(eq(documents.id, doc.id))
+    .returning({
+      id: documents.id,
+      category: documents.category,
+      fileName: documents.fileName,
+      mimeType: documents.mimeType,
+      sizeBytes: documents.sizeBytes,
+      tripId: documents.tripId,
+      containerId: documents.containerId,
+      createdAt: documents.createdAt,
+      scanIssues: documents.scanIssues,
+    })
+  for (const key of [doc.storageKey, doc.originalStorageKey, doc.thumbnailKey]) {
+    if (key) await storage.delete(key).catch(() => undefined)
+  }
+  return updated ?? null
 }

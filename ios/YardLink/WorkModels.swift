@@ -372,8 +372,12 @@ struct DocumentItem: Decodable, Identifiable, Hashable {
     let fileName: String
     let mimeType: String?
     let createdAt: Date?
+    let sizeBytes: Int?
     /// Why the server's scanner suggests retaking the photo, if it does.
     let scanIssues: [String]?
+
+    /// Changes when the picture is replaced, so a cached copy isn't shown.
+    var photoVersion: String { sizeBytes.map(String.init) ?? "" }
 
     var isImage: Bool { (mimeType ?? "").hasPrefix("image/") }
 
@@ -384,8 +388,20 @@ struct DocumentItem: Decodable, Identifiable, Hashable {
     }
 
     /// "Retake suggested: blurry and partly covered", or nil when the page is fine.
-    var retakeAdvice: String? {
-        let reasons = (scanIssues ?? []).compactMap { issue -> String? in
+    var retakeAdvice: String? { RetakeAdvice.text(scanIssues) }
+
+
+    /// The name without its extension, which is what the driver named it.
+    var title: String {
+        let name = (fileName as NSString).deletingPathExtension
+        return name.isEmpty ? fileName : name
+    }
+}
+
+/// What the server's scanner said about a photo, in the driver's words.
+enum RetakeAdvice {
+    static func text(_ issues: [String]?) -> String? {
+        let reasons = (issues ?? []).compactMap { issue -> String? in
             switch issue {
             case "blurry": return "blurry"
             case "glare": return "washed out by glare"
@@ -397,12 +413,6 @@ struct DocumentItem: Decodable, Identifiable, Hashable {
         }
         guard !reasons.isEmpty else { return nil }
         return "Retake suggested: " + ListFormatter.localizedString(byJoining: reasons)
-    }
-
-    /// The name without its extension, which is what the driver named it.
-    var title: String {
-        let name = (fileName as NSString).deletingPathExtension
-        return name.isEmpty ? fileName : name
     }
 }
 
@@ -1147,6 +1157,10 @@ struct FuelReceiptSummary: Decodable, Identifiable, Hashable {
     let cardLast4: String?
     let authCode: String?
     let notes: String?
+    let scanIssues: [String]?
+    let photoVersion: String?
+
+    var retakeAdvice: String? { RetakeAdvice.text(scanIssues) }
 }
 
 struct FuelReceiptWeek: Decodable, Identifiable, Hashable {

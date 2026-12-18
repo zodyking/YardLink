@@ -55,6 +55,10 @@ export interface FuelReceiptSummary extends FuelReceiptDetails {
   pricePerGallon: number | null
   stationName: string | null
   notes: string | null
+  /** Why the scanner suggests retaking the photo, if it does. */
+  scanIssues?: string[]
+  /** Changes when the photo is replaced, so a cached copy isn't shown. */
+  photoVersion?: string
 }
 
 /** One calendar week's receipts, Monday through Sunday. */

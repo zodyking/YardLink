@@ -13,6 +13,8 @@ const schema = z.object({
   notes: z.string().trim().max(500).nullish(),
   /** The transcript from an earlier `/extract` call, if the app made one. */
   ocrText: z.string().max(2000).nullish(),
+  /** The phone's document scanner already cut the receipt out. */
+  cropped: z.boolean().optional(),
 })
 
 /**
@@ -35,6 +37,7 @@ export default defineEventHandler(async (event) => {
     notes: body.notes?.trim() || null,
     dataUrl: body.dataUrl,
     ocrText: body.ocrText ?? null,
+    cropped: body.cropped,
   })
 
   return { receipt }

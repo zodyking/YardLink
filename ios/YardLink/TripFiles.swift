@@ -153,6 +153,18 @@ enum TripFiles {
         let cropped: Bool
     }
 
+    /// Replace a saved document's picture with a retake; the server cleans it
+    /// up like a new upload and keeps the document's name and links.
+    static func retake(_ image: UIImage, documentId: String, paper: Bool, api: APIClient?, cropped: Bool) async throws {
+        let dataUrl = paper ? image.jpegDataUrl(maxDimension: 3200, quality: 0.9) : image.jpegDataUrl(maxDimension: 2000)
+        guard let api, let dataUrl else { throw APIError(status: 0, message: "The photo could not be prepared. Try taking it again.", flags: [:]) }
+        struct Payload: Encodable {
+            let dataUrl: String
+            let cropped: Bool
+        }
+        let _: DocumentEnvelope = try await api.post("/api/documents/\(documentId)/retake", body: Payload(dataUrl: dataUrl, cropped: cropped), patient: true)
+    }
+
     /// Save a photo and answer the new document's id.
     @discardableResult
     static func upload(
@@ -283,6 +295,8 @@ struct DocumentScanCapture: View {
 struct ServerImage: View {
     @EnvironmentObject private var model: AppModel
     let documentId: String
+    /// Changes when the picture is replaced (a retake), so it loads afresh.
+    var version = ""
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -298,9 +312,10 @@ struct ServerImage: View {
                 ProgressView()
             }
         }
-        .task(id: documentId) {
-            guard image == nil, let api = model.api else { return }
-            if let data = try? await api.data("/api/documents/\(documentId)/file"), let loaded = UIImage(data: data) {
+        .task(id: "\(documentId)-\(version)") {
+            guard let api = model.api else { return }
+            if let data = try? await api.data("/api/documents/\(documentId)/file", query: version.isEmpty ? [:] : ["v": version]),
+               let loaded = UIImage(data: data) {
                 image = loaded
             } else {
                 failed = true

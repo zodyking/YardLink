@@ -11,6 +11,7 @@ import {
 import { fuelReceipts } from '../database/schema'
 import type { DbExecutor } from '../utils/db'
 import { useDocScanWorker } from './docscan'
+import { cleanPage } from './document-scan'
 import { useOpenOcrWorker } from './openocr'
 import { assertUploadAllowed, buildStorageKey, useObjectStorage } from './storage'
 import { companyTimezone } from './tasks'
@@ -38,6 +39,8 @@ const RETURNED_COLUMNS = {
   cardLast4: fuelReceipts.cardLast4,
   authCode: fuelReceipts.authCode,
   notes: fuelReceipts.notes,
+  scanIssues: fuelReceipts.scanIssues,
+  sizeBytes: fuelReceipts.sizeBytes,
 }
 
 /** The shape Drizzle returns for `RETURNED_COLUMNS`: numeric columns come back as strings. */
@@ -49,6 +52,8 @@ interface FuelReceiptRow extends FuelReceiptDetails {
   pricePerGallon: string | null
   stationName: string | null
   notes: string | null
+  scanIssues: string[]
+  sizeBytes: number
 }
 
 function toSummary(row: FuelReceiptRow): FuelReceiptSummary {
@@ -65,6 +70,8 @@ function toSummary(row: FuelReceiptRow): FuelReceiptSummary {
     cardLast4: row.cardLast4,
     authCode: row.authCode,
     notes: row.notes,
+    scanIssues: row.scanIssues,
+    photoVersion: String(row.sizeBytes),
   }
 }
 
@@ -77,9 +84,9 @@ function toSummary(row: FuelReceiptRow): FuelReceiptSummary {
  * printed lines before parsing, so a label and its value ("TOTAL" and
  * "438.07") are read as the one line they are on paper.
  */
-export async function extractFuelReceipt(image: Buffer): Promise<FuelReceiptExtraction> {
+export async function extractFuelReceipt(image: Buffer, options: { cropped?: boolean } = {}): Promise<FuelReceiptExtraction> {
   let bytes = image
-  const scanned = await useDocScanWorker().restore(image)
+  const scanned = await useDocScanWorker().restore(image, { cropped: options.cropped })
   if (scanned.ok && scanned.image) bytes = scanned.image
 
   const result = await useOpenOcrWorker().recognize(bytes, { document: true })
@@ -99,7 +106,8 @@ export async function rereadFuelReceipt(
 ): Promise<FuelReceiptExtraction | null> {
   const file = await loadFuelReceiptFile(db, companyId, driverId, id)
   if (!file) return null
-  return extractFuelReceipt(await useObjectStorage().get(file.storageKey))
+  // Read from the photo as captured; the stored page is already cleaned.
+  return extractFuelReceipt(await useObjectStorage().get(file.originalStorageKey ?? file.storageKey))
 }
 
 export interface CreateFuelReceiptInput extends Partial<FuelReceiptDetails> {
@@ -113,6 +121,31 @@ export interface CreateFuelReceiptInput extends Partial<FuelReceiptDetails> {
   dataUrl: string
   /** The transcript from the earlier `extract` call, if the app made one. OCR never re-runs here. */
   ocrText: string | null
+  /** The phone's document scanner already cut the receipt out. */
+  cropped?: boolean
+}
+
+/**
+ * The receipt photo stored the way paperwork is: the photo as captured kept,
+ * the scanner's clean page (flat, black on white) shown. No caption band —
+ * the date and amounts on it would go stale when the driver corrects them.
+ */
+async function storeReceiptPhoto(companyId: string, bytes: Buffer, mimeType: string, cropped?: boolean) {
+  const storage = useObjectStorage()
+  const page = await cleanPage(bytes, { cropped })
+  const original = await storage.put(buildStorageKey(companyId, 'fuel_receipt', `receipt-${Date.now()}.jpg`), bytes, mimeType)
+  if (!page) {
+    return { storageKey: original.key, mimeType, sizeBytes: original.size, originalStorageKey: null, scanVersion: null, scanIssues: [] as string[] }
+  }
+  const stored = await storage.put(buildStorageKey(companyId, 'fuel_receipt', 'receipt.png'), page.bytes, page.mimeType)
+  return {
+    storageKey: stored.key,
+    mimeType: page.mimeType,
+    sizeBytes: stored.size,
+    originalStorageKey: original.key,
+    scanVersion: page.scanVersion,
+    scanIssues: page.issues as string[],
+  }
 }
 
 const DATA_URL_RE = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/
@@ -126,11 +159,7 @@ export async function createFuelReceipt(db: DbExecutor, input: CreateFuelReceipt
 
   const pricePerGallon = input.gallons > 0 ? Math.round((input.totalAmount / input.gallons) * 1000) / 1000 : null
 
-  const stored = await useObjectStorage().put(
-    buildStorageKey(input.companyId, 'fuel_receipt', `receipt-${Date.now()}.jpg`),
-    bytes,
-    mimeType,
-  )
+  const photo = await storeReceiptPhoto(input.companyId, bytes, mimeType, input.cropped)
 
   const [row] = await db
     .insert(fuelReceipts)
@@ -147,9 +176,7 @@ export async function createFuelReceipt(db: DbExecutor, input: CreateFuelReceipt
       fuelType: input.fuelType ?? null,
       cardLast4: input.cardLast4 ?? null,
       authCode: input.authCode ?? null,
-      storageKey: stored.key,
-      mimeType,
-      sizeBytes: stored.size,
+      ...photo,
       ocrText: input.ocrText,
       notes: input.notes,
     })
@@ -226,6 +253,45 @@ export async function updateFuelReceipt(
   return row ? toSummary(row) : null
 }
 
+/** Replace a receipt's photo with a retake; the amounts stay as confirmed. */
+export async function retakeFuelReceiptPhoto(
+  db: DbExecutor,
+  companyId: string,
+  driverId: string,
+  id: string,
+  input: { dataUrl: string, cropped?: boolean },
+): Promise<FuelReceiptSummary | null> {
+  const match = DATA_URL_RE.exec(input.dataUrl)
+  if (!match) throw createError({ statusCode: 422, statusMessage: 'The photo could not be read.' })
+  const mimeType = match[1]!.toLowerCase()
+  const bytes = Buffer.from(match[2]!, 'base64')
+  assertUploadAllowed(mimeType, bytes.byteLength)
+
+  const [existing] = await db
+    .select({ storageKey: fuelReceipts.storageKey, originalStorageKey: fuelReceipts.originalStorageKey })
+    .from(fuelReceipts)
+    .where(and(
+      eq(fuelReceipts.id, id),
+      eq(fuelReceipts.companyId, companyId),
+      eq(fuelReceipts.driverId, driverId),
+      isNull(fuelReceipts.deletedAt),
+    ))
+    .limit(1)
+  if (!existing) return null
+
+  const photo = await storeReceiptPhoto(companyId, bytes, mimeType, input.cropped)
+  const [row] = await db
+    .update(fuelReceipts)
+    .set({ ...photo, updatedAt: new Date() })
+    .where(eq(fuelReceipts.id, id))
+    .returning(RETURNED_COLUMNS)
+  const storage = useObjectStorage()
+  for (const key of [existing.storageKey, existing.originalStorageKey]) {
+    if (key) await storage.delete(key).catch(() => undefined)
+  }
+  return row ? toSummary(row) : null
+}
+
 export async function deleteFuelReceipt(db: DbExecutor, companyId: string, driverId: string, id: string): Promise<boolean> {
   const [row] = await db
     .update(fuelReceipts)
@@ -246,9 +312,9 @@ export async function loadFuelReceiptFile(
   companyId: string,
   driverId: string,
   id: string,
-): Promise<{ storageKey: string, mimeType: string } | null> {
+): Promise<{ storageKey: string, mimeType: string, originalStorageKey: string | null } | null> {
   const [row] = await db
-    .select({ storageKey: fuelReceipts.storageKey, mimeType: fuelReceipts.mimeType })
+    .select({ storageKey: fuelReceipts.storageKey, mimeType: fuelReceipts.mimeType, originalStorageKey: fuelReceipts.originalStorageKey })
     .from(fuelReceipts)
     .where(and(
       eq(fuelReceipts.id, id),

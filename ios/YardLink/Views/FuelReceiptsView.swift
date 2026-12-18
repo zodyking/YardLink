@@ -196,8 +196,8 @@ private struct FuelReceiptWeekCard: View {
         defer { preparingText = false }
         var ready: [(data: Data, fileName: String)] = []
         for receipt in week.receipts {
-            if let data = try? await api.data("/api/fuel-receipts/\(receipt.id)/file") {
-                ready.append((data, "receipt-\(receipt.id.prefix(8)).jpg"))
+            if let data = try? await api.data("/api/fuel-receipts/\(receipt.id)/file", query: ["v": receipt.photoVersion ?? ""]) {
+                ready.append((data, receiptFileName(receipt.id, data)))
             }
         }
         textAttachments = ready
@@ -216,7 +216,7 @@ private struct FuelReceiptRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FuelReceiptImage(receiptId: receipt.id)
+            FuelReceiptImage(receiptId: receipt.id, version: receipt.photoVersion ?? "")
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Brand.line))
@@ -228,6 +228,11 @@ private struct FuelReceiptRow: View {
                 Text("\(Self.day.string(from: receipt.purchasedAt)) · \(String(format: "%.3f gal", receipt.gallons))")
                     .font(.caption)
                     .foregroundColor(Brand.muted)
+                if let advice = receipt.retakeAdvice {
+                    Label(advice, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Brand.warn)
+                }
             }
             Spacer(minLength: 0)
             Text(String(format: "$%.2f", receipt.totalAmount))
@@ -247,6 +252,8 @@ private struct FuelReceiptRow: View {
 struct FuelReceiptImage: View {
     @EnvironmentObject private var model: AppModel
     let receiptId: String
+    /// Changes when the photo is replaced (a retake), so it loads afresh.
+    var version = ""
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -262,9 +269,10 @@ struct FuelReceiptImage: View {
                 ProgressView()
             }
         }
-        .task(id: receiptId) {
-            guard image == nil, let api = model.api else { return }
-            if let data = try? await api.data("/api/fuel-receipts/\(receiptId)/file"), let loaded = UIImage(data: data) {
+        .task(id: "\(receiptId)-\(version)") {
+            guard let api = model.api else { return }
+            if let data = try? await api.data("/api/fuel-receipts/\(receiptId)/file", query: version.isEmpty ? [:] : ["v": version]),
+               let loaded = UIImage(data: data) {
                 image = loaded
             } else {
                 failed = true
@@ -387,6 +395,8 @@ struct FuelReceiptCaptureSheet: View {
     let onSaved: () -> Void
 
     @State private var image: UIImage?
+    /// The phone's document scanner cut the receipt out already.
+    @State private var cropped = false
     @State private var showingCamera = true
     @State private var extracting = false
     @State private var rawText: String?
@@ -491,8 +501,11 @@ struct FuelReceiptCaptureSheet: View {
                 }
             }
             .fullScreenCover(isPresented: $showingCamera, onDismiss: handleCameraDismiss) {
-                CameraCapture { captured in
+                // The same scanner paperwork uses: finds the receipt, squares it up.
+                DocumentScanCapture { pages, scanned in
+                    guard let captured = pages.first else { return }
                     image = captured
+                    cropped = scanned
                     Task { await extract(captured) }
                 }
                 .ignoresSafeArea()
@@ -513,15 +526,18 @@ struct FuelReceiptCaptureSheet: View {
         showingCamera = true
     }
 
-    private struct ExtractPayload: Encodable { let dataUrl: String }
+    private struct ExtractPayload: Encodable {
+        let dataUrl: String
+        let cropped: Bool
+    }
 
     private func extract(_ image: UIImage) async {
-        guard let api = model.api, let dataUrl = image.jpegDataUrl(maxDimension: 2000) else { return }
+        guard let api = model.api, let dataUrl = image.jpegDataUrl(maxDimension: 3200, quality: 0.9) else { return }
         extracting = true
         errorMessage = nil
         defer { extracting = false }
         do {
-            let result: FuelReceiptExtractionEnvelope = try await api.post("/api/fuel-receipts/extract", body: ExtractPayload(dataUrl: dataUrl), patient: true)
+            let result: FuelReceiptExtractionEnvelope = try await api.post("/api/fuel-receipts/extract", body: ExtractPayload(dataUrl: dataUrl, cropped: cropped), patient: true)
             let extraction = result.extraction
             rawText = extraction.rawText
             if let gallons = extraction.gallons { gallonsText = String(format: "%.3f", gallons) }
@@ -548,10 +564,11 @@ struct FuelReceiptCaptureSheet: View {
         let authCode: String
         let notes: String
         let ocrText: String?
+        let cropped: Bool
     }
 
     private func save() async {
-        guard let api = model.api, let image, let dataUrl = image.jpegDataUrl(maxDimension: 2000),
+        guard let api = model.api, let image, let dataUrl = image.jpegDataUrl(maxDimension: 3200, quality: 0.9),
               let gallons, let totalAmount
         else { return }
         saving = true
@@ -571,7 +588,8 @@ struct FuelReceiptCaptureSheet: View {
             cardLast4: FuelReceiptDetailsDraft.trimmed(details.cardLast4),
             authCode: FuelReceiptDetailsDraft.trimmed(details.authCode),
             notes: FuelReceiptDetailsDraft.trimmed(notes),
-            ocrText: rawText
+            ocrText: rawText,
+            cropped: cropped
         )
 
         do {
@@ -607,6 +625,10 @@ private struct FuelReceiptDetailSheet: View {
     @State private var textAttachment: (data: Data, fileName: String)?
     @State private var preparingText = false
     @State private var rereading = false
+    @State private var retaking = false
+    @State private var savingPhoto = false
+    @State private var photoVersion: String
+    @State private var retakeAdvice: String?
 
     init(receipt: FuelReceiptSummary, onChanged: @escaping () -> Void) {
         self.receipt = receipt
@@ -616,6 +638,8 @@ private struct FuelReceiptDetailSheet: View {
         _gallonsText = State(initialValue: String(format: "%.3f", receipt.gallons))
         _totalText = State(initialValue: String(format: "%.2f", receipt.totalAmount))
         _notes = State(initialValue: receipt.notes ?? "")
+        _photoVersion = State(initialValue: receipt.photoVersion ?? "")
+        _retakeAdvice = State(initialValue: receipt.retakeAdvice)
     }
 
     private var gallons: Double? { Double(gallonsText) }
@@ -635,10 +659,24 @@ private struct FuelReceiptDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
-                    FuelReceiptImage(receiptId: receipt.id)
+                    FuelReceiptImage(receiptId: receipt.id, version: photoVersion)
                         .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 220)
                         .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous).stroke(Brand.line))
+
+                    if let retakeAdvice {
+                        Label(retakeAdvice, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Brand.warn)
+                    }
+                    Button {
+                        retaking = true
+                    } label: {
+                        Label(savingPhoto ? "Cleaning Up…" : "Retake Photo", systemImage: "camera.fill")
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(savingPhoto)
 
                     // For a receipt saved before these fields existed, or one
                     // read badly the first time: fills only what is blank.
@@ -718,6 +756,12 @@ private struct FuelReceiptDetailSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .fullScreenCover(isPresented: $retaking) {
+                DocumentScanCapture { pages, cropped in
+                    if let page = pages.first { Task { await replacePhoto(page, cropped: cropped) } }
+                }
+                .ignoresSafeArea()
+            }
             .sheet(isPresented: $texting) {
                 MessageComposer(body: FuelReceiptMessage.single(receipt), attachments: textAttachment.map { [$0] } ?? [])
                     .ignoresSafeArea()
@@ -732,12 +776,38 @@ private struct FuelReceiptDetailSheet: View {
         }
     }
 
+    private struct PhotoPayload: Encodable {
+        let dataUrl: String
+        let cropped: Bool
+    }
+
+    /// A new photo for this receipt; the amounts it holds stay as they are.
+    private func replacePhoto(_ image: UIImage, cropped: Bool) async {
+        guard let api = model.api, let dataUrl = image.jpegDataUrl(maxDimension: 3200, quality: 0.9) else { return }
+        savingPhoto = true
+        errorMessage = nil
+        defer { savingPhoto = false }
+        do {
+            let result: FuelReceiptEnvelope = try await api.post(
+                "/api/fuel-receipts/\(receipt.id)/photo",
+                body: PhotoPayload(dataUrl: dataUrl, cropped: cropped),
+                patient: true
+            )
+            photoVersion = result.receipt.photoVersion ?? UUID().uuidString
+            retakeAdvice = result.receipt.retakeAdvice
+            textAttachment = nil
+            onChanged()
+        } catch {
+            errorMessage = model.handle(error)
+        }
+    }
+
     private func openText() async {
         guard let api = model.api else { return }
         preparingText = true
         defer { preparingText = false }
-        if let data = try? await api.data("/api/fuel-receipts/\(receipt.id)/file") {
-            textAttachment = (data, "receipt-\(receipt.id.prefix(8)).jpg")
+        if let data = try? await api.data("/api/fuel-receipts/\(receipt.id)/file", query: ["v": photoVersion]) {
+            textAttachment = (data, receiptFileName(receipt.id, data))
         }
         texting = true
     }
@@ -818,4 +888,11 @@ private struct FuelReceiptDetailSheet: View {
             errorMessage = model.handle(error)
         }
     }
+}
+
+/// A receipt photo's file name for a text, with the extension its bytes call
+/// for: cleaned receipts are PNG pages, older or uncleaned ones JPEG.
+func receiptFileName(_ id: String, _ data: Data) -> String {
+    let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
+    return "receipt-\(id.prefix(8)).\(isPNG ? "png" : "jpg")"
 }

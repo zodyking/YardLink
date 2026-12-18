@@ -6,6 +6,8 @@ import { requireDriver } from '../../utils/session'
 const schema = z.object({
   /** `data:image/jpeg;base64,…` — same shape every other camera capture takes. */
   dataUrl: z.string().min(32).max(36_000_000),
+  /** The phone's document scanner already cut the receipt out. */
+  cropped: z.boolean().optional(),
 })
 
 const DATA_URL_RE = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/
@@ -27,6 +29,6 @@ export default defineEventHandler(async (event) => {
   const bytes = Buffer.from(match[2]!, 'base64')
   assertUploadAllowed(mimeType, bytes.byteLength)
 
-  const extraction = await extractFuelReceipt(bytes)
+  const extraction = await extractFuelReceipt(bytes, { cropped: body.cropped })
   return { extraction }
 })

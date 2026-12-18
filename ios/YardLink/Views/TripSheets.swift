@@ -758,6 +758,7 @@ struct DocumentsSheet: View {
     @State private var viewing: DocumentItem?
     @State private var preview: URL?
     @State private var removing: DocumentItem?
+    @State private var retaking: DocumentItem?
 
     /// A paper form takes an extra moment on the server to flatten and
     /// clean up, so the button says so rather than just sitting on "Saving…"
@@ -839,6 +840,20 @@ struct DocumentsSheet: View {
                 }
                 .ignoresSafeArea()
             }
+            .fullScreenCover(item: $retaking) { file in
+                Group {
+                    if DocumentKind(rawValue: file.category ?? "")?.isPaperDocument == true {
+                        DocumentScanCapture { pages, cropped in
+                            if let page = pages.first { Task { await retake(file, with: page, cropped: cropped) } }
+                        }
+                    } else {
+                        CameraCapture { image in
+                            Task { await retake(file, with: image, cropped: false) }
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+            }
             .fullScreenCover(item: $viewing) { file in
                 DocumentViewer(file: file)
                     .environmentObject(model)
@@ -858,6 +873,22 @@ struct DocumentsSheet: View {
     }
 
     private func row(_ file: DocumentItem) -> some View {
+        VStack(spacing: 8) {
+            card(file)
+            if file.retakeAdvice != nil {
+                Button {
+                    retaking = file
+                } label: {
+                    Label("Retake Photo", systemImage: "camera.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(working)
+            }
+        }
+    }
+
+    private func card(_ file: DocumentItem) -> some View {
         Button {
             if file.isImage { viewing = file } else { Task { await openOutside(file) } }
         } label: {
@@ -865,7 +896,7 @@ struct DocumentsSheet: View {
                 HStack(spacing: 12) {
                     Group {
                         if file.isImage {
-                            ServerImage(documentId: file.id)
+                            ServerImage(documentId: file.id, version: file.photoVersion)
                         } else {
                             ZStack {
                                 Brand.skyWash
@@ -903,6 +934,13 @@ struct DocumentsSheet: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if file.isImage {
+                Button {
+                    retaking = file
+                } label: {
+                    Label("Retake Photo", systemImage: "camera")
+                }
+            }
             Button(role: .destructive) {
                 removing = file
             } label: {
@@ -938,8 +976,28 @@ struct DocumentsSheet: View {
             await load()
             // Say right away when the page should be taken again.
             if let advice = files.first(where: { $0.id == id })?.retakeAdvice {
-                errorMessage = "\(advice). Tap Add Document to take it again, then remove this one."
+                errorMessage = "\(advice). Tap Retake Photo to take it again."
             }
+        } catch {
+            errorMessage = model.handle(error)
+        }
+    }
+
+    /// The new picture replaces the old one; the document keeps its name and links.
+    private func retake(_ file: DocumentItem, with image: UIImage, cropped: Bool) async {
+        working = true
+        workingKind = DocumentKind(rawValue: file.category ?? "")
+        defer { working = false; workingKind = nil }
+        do {
+            try await TripFiles.retake(
+                image,
+                documentId: file.id,
+                paper: workingKind?.isPaperDocument == true,
+                api: model.api,
+                cropped: cropped
+            )
+            await load()
+            errorMessage = files.first(where: { $0.id == file.id })?.retakeAdvice.map { "\($0). Tap Retake Photo to try again." }
         } catch {
             errorMessage = model.handle(error)
         }
@@ -1040,12 +1098,12 @@ struct DocumentViewer: View {
         }
         .task {
             guard image == nil, let api = model.api else { return }
-            if let data = try? await api.data("/api/documents/\(file.id)/file"), let loaded = UIImage(data: data) {
+            if let data = try? await api.data("/api/documents/\(file.id)/file", query: ["v": file.photoVersion]), let loaded = UIImage(data: data) {
                 image = loaded
             } else {
                 failed = true
             }
-            guard file.isScannedPaper, let data = try? await api.data("/api/documents/\(file.id)/pdf") else { return }
+            guard file.isScannedPaper, let data = try? await api.data("/api/documents/\(file.id)/pdf", query: ["v": file.photoVersion]) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(file.title).pdf")
             if (try? data.write(to: url, options: .atomic)) != nil { pdf = url }
         }
