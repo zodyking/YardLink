@@ -46,7 +46,7 @@ from dewarping.dewarp import dewarp_image  # noqa: E402
 from dewarping.options import make_options  # noqa: E402
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '4.3'
+ENGINE_VERSION = '4.4'
 
 # Tilt the deskew pass will correct; past this it is more likely a page
 # photographed on purpose at an angle than a crooked shot.
@@ -474,6 +474,49 @@ def _background_normalize(gray: np.ndarray) -> np.ndarray:
     return np.clip(flat, 0, 255).astype(np.uint8)
 
 
+def _paper_and_grain(g: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each area's paper level, and how far above it a mark must reach to be
+    more than that area's grain.
+
+    Grain is not even across a page: where a hand or the phone shaded the
+    paper, evening out the light multiplies the sensor's noise several times
+    over. One page-wide noise figure left that grain to be stretched into a
+    field of black specks. Both figures are measured per block, from the
+    block's paper rather than its print: the paper level is the block's
+    median, and the grain comes from the quieter quarter of its pixels,
+    which print edges never reach. A grain patch must also span several
+    blocks, so a block crowded with small type is not mistaken for one."""
+    h, w = g.shape[:2]
+    darkness = 255.0 - g[::2, ::2]
+    grain = np.abs(darkness - cv2.GaussianBlur(darkness, (0, 0), 1.5))
+    block = max(16, int(max(darkness.shape) / 40))
+    bh, bw = max(1, darkness.shape[0] // block), max(1, darkness.shape[1] // block)
+    block_h, block_w = darkness.shape[0] // bh, darkness.shape[1] // bw
+
+    def per_block(values: np.ndarray, share: float) -> np.ndarray:
+        cells = values[: bh * block_h, : bw * block_w].reshape(bh, block_h, bw, block_w)
+        cells = cells.transpose(0, 2, 1, 3).reshape(bh, bw, -1)
+        return np.percentile(cells, share, axis=2).astype(np.float32)
+
+    # A block that is mostly ink (a solid black banner) has no paper to
+    # measure; it is held to the page's own paper level instead.
+    paper = per_block(darkness, 50)
+    paper = np.minimum(paper, float(np.median(paper)) + 25.0)
+    # The lower quartile of |grain| is 0.32 of its spread; the blur
+    # left 1/1.6 of that spread in the difference.
+    noise = np.maximum(1.5, 1.6 * per_block(grain, 25) / 0.32)
+    square = np.ones((3, 3), np.uint8)
+    noise = cv2.dilate(cv2.erode(noise, square), square)
+    margin = np.maximum(20.0, 4.5 * noise)
+    # A patch's margin reaches one block past it, so its edge is covered too.
+    margin = cv2.dilate(margin, square)
+
+    def spread(cells: np.ndarray) -> np.ndarray:
+        return cv2.resize(cv2.GaussianBlur(cells, (0, 0), 1.0), (w, h), interpolation=cv2.INTER_LINEAR)
+
+    return spread(paper), spread(margin)
+
+
 def _scan_tone(flat: np.ndarray) -> np.ndarray:
     """Paper to pure #FFFFFF, ink to solid #000000, each letter keeping the
     shape the camera saw.
@@ -489,13 +532,10 @@ def _scan_tone(flat: np.ndarray) -> np.ndarray:
     g = flat.astype(np.float32)
     darkness = 255.0 - g
 
-    # Paper's level and grain, from what is mostly paper.
-    sample = darkness[::4, ::4]
-    paper = float(np.median(sample))
-    noise = max(1.5, 1.4826 * float(np.median(np.abs(sample - paper))))
+    h, w = g.shape[:2]
+    paper, margin = _paper_and_grain(g)
 
     # The darkest ink each area holds, spread smoothly.
-    h, w = g.shape[:2]
     scale = 400.0 / max(h, w)
     small = cv2.resize(darkness, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
     reach = max(3, int(max(small.shape[:2]) * 0.03)) | 1
@@ -503,7 +543,7 @@ def _scan_tone(flat: np.ndarray) -> np.ndarray:
     ink = cv2.GaussianBlur(ink, (0, 0), reach / 2.0)
     ink = cv2.resize(ink, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    white = 255.0 - (paper + max(20.0, 4.5 * noise))
+    white = 255.0 - (paper + margin)
     # Where an area holds no real ink, keep a wide range so grain isn't stretched into marks.
     black = np.clip(255.0 - ink, 0.0, white - 70.0)
 
