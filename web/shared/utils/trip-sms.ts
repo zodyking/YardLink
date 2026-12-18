@@ -79,11 +79,11 @@ function smsBodyLines(action: TripSmsAction, input: TripSmsFields): string[] {
   return lines
 }
 
-/** The day the update goes out, as the last line: MM/DD/YYYY. */
-export function smsDateLine(sentAt: Date = new Date()): string {
-  const mm = String(sentAt.getMonth() + 1).padStart(2, '0')
-  const dd = String(sentAt.getDate()).padStart(2, '0')
-  return `${mm}/${dd}/${sentAt.getFullYear()}`
+/** The trip's date (not the day it is sent), as the last line: MM/DD/YYYY. */
+export function smsDateLine(tripDate: Date = new Date()): string {
+  const mm = String(tripDate.getMonth() + 1).padStart(2, '0')
+  const dd = String(tripDate.getDate()).padStart(2, '0')
+  return `${mm}/${dd}/${tripDate.getFullYear()}`
 }
 
 /**
@@ -92,15 +92,15 @@ export function smsDateLine(sentAt: Date = new Date()): string {
  * Seal is omitted for empty boxes. Pickup attaches photos/docs separately;
  * drop-off is text only unless a swap is in progress.
  */
-export function formatTripSmsMessage(action: TripSmsAction, input: TripSmsFields, sentAt: Date = new Date()): string {
-  return [...smsBodyLines(action, input), smsDateLine(sentAt)].join('\n')
+export function formatTripSmsMessage(action: TripSmsAction, input: TripSmsFields, tripDate: Date = new Date()): string {
+  return [...smsBodyLines(action, input), smsDateLine(tripDate)].join('\n')
 }
 
 /**
  * Two-container swap SMS: the load leaving the customer, then the empty left
  * behind. Photos and documents from both boxes attach with the send.
  */
-export function formatSwapSmsMessage(picked: TripSmsFields, dropped: TripSmsFields, sentAt: Date = new Date()): string {
+export function formatSwapSmsMessage(picked: TripSmsFields, dropped: TripSmsFields, tripDate: Date = new Date()): string {
   return [
     'Swap 🔁',
     '',
@@ -108,7 +108,7 @@ export function formatSwapSmsMessage(picked: TripSmsFields, dropped: TripSmsFiel
     '',
     ...smsBodyLines('dropoff', { ...dropped, isLoaded: false }),
     '',
-    smsDateLine(sentAt),
+    smsDateLine(tripDate),
   ].join('\n')
 }
 

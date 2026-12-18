@@ -7,7 +7,9 @@ import { companyTimezone } from './tasks'
 
 /**
  * What goes in the black band under a scanned document: container, chassis,
- * the capture date (company time) and, when the move involves one, the customer.
+ * the trip's date (company time — the day of the trip the paperwork belongs
+ * to, even when it's photographed weeks later; the capture date only when
+ * there is no trip) and, when the move involves one, the customer.
  * Each is left out when it isn't known.
  */
 export async function documentCaption(
@@ -19,10 +21,10 @@ export async function documentCaption(
 
   // The trip names the customer; without one, the container's latest trip does.
   const [trip] = subject.tripId
-    ? await db.select({ originLocationId: trips.originLocationId, destinationLocationId: trips.destinationLocationId, chassisId: trips.chassisId })
+    ? await db.select({ originLocationId: trips.originLocationId, destinationLocationId: trips.destinationLocationId, chassisId: trips.chassisId, pickedUpAt: trips.pickedUpAt, createdAt: trips.createdAt })
         .from(trips).where(and(eq(trips.id, subject.tripId), eq(trips.companyId, companyId))).limit(1)
     : containerId
-      ? await db.select({ originLocationId: trips.originLocationId, destinationLocationId: trips.destinationLocationId, chassisId: trips.chassisId })
+      ? await db.select({ originLocationId: trips.originLocationId, destinationLocationId: trips.destinationLocationId, chassisId: trips.chassisId, pickedUpAt: trips.pickedUpAt, createdAt: trips.createdAt })
           .from(trips).where(and(eq(trips.containerId, containerId), eq(trips.companyId, companyId)))
           .orderBy(desc(trips.createdAt)).limit(1)
       : []
@@ -51,7 +53,7 @@ export async function documentCaption(
     month: '2-digit',
     day: '2-digit',
     year: 'numeric',
-  }).format(subject.at ?? new Date())
+  }).format(trip ? (trip.pickedUpAt ?? trip.createdAt) : (subject.at ?? new Date()))
 
   const fields: DocScanCaptionField[] = []
   if (box?.number) fields.push({ label: 'Container', value: displayContainerNumber(box.number) })

@@ -160,6 +160,8 @@ struct HomePayload: Decodable {
         /// needs the real timestamp rather than just the field being present.
         let droppedOffAt: Date?
         let completedAt: Date?
+        let createdAt: Date?
+        let pickedUpAt: Date?
         /// Start Trip: when the driver left the pickup.
         let dispatchedAt: Date?
         /// Arrive: when the driver reached the drop-off.

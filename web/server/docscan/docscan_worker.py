@@ -46,7 +46,7 @@ from dewarping.dewarp import dewarp_image  # noqa: E402
 from dewarping.options import make_options  # noqa: E402
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '4.0'
+ENGINE_VERSION = '4.1'
 
 # Tilt the deskew pass will correct; past this it is more likely a page
 # photographed on purpose at an angle than a crooked shot.

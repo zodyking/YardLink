@@ -16,6 +16,11 @@ struct TripUpdateFields {
     let originName: String?
     let destinationName: String?
     let customer: String?
+    /// The trip's own times, which date its messages.
+    let pickedUpAt: Date?
+    let droppedOffAt: Date?
+    let createdAt: Date?
+    let isLive: Bool
 
     init(_ active: HomePayload.Active) {
         tripId = active.trip.id
@@ -28,6 +33,10 @@ struct TripUpdateFields {
         originName = active.origin?.name
         destinationName = active.destination?.name
         customer = active.trip.customer
+        pickedUpAt = active.trip.pickedUpAt
+        droppedOffAt = active.trip.droppedOffAt
+        createdAt = active.trip.createdAt
+        isLive = active.trip.isLive
     }
 
     init(_ detail: TripDetail) {
@@ -41,6 +50,23 @@ struct TripUpdateFields {
         originName = detail.origin?.name
         destinationName = detail.destination?.name
         customer = detail.trip.customer
+        pickedUpAt = detail.trip.pickedUpAt
+        droppedOffAt = detail.trip.droppedOffAt
+        createdAt = detail.trip.createdAt
+        isLive = detail.trip.isLive
+    }
+
+    /// The day an update is about: the pickup's day for a pickup, the
+    /// drop-off's day for a drop-off — the trip's own date, not the day the
+    /// message happens to be sent. A drop-off happening right now is today.
+    func date(for action: TripUpdate.Action) -> Date {
+        switch action {
+        case .pickup:
+            return pickedUpAt ?? createdAt ?? Date()
+        case .dropoff:
+            if let droppedOffAt { return droppedOffAt }
+            return isLive ? Date() : (pickedUpAt ?? createdAt ?? Date())
+        }
     }
 }
 
@@ -88,21 +114,21 @@ enum TripUpdate {
         return lines
     }
 
-    /// The day the update goes out, as the last line: MM/DD/YYYY.
-    static func dateLine(_ sentAt: Date = Date()) -> String {
+    /// The trip's date, as the last line: MM/DD/YYYY.
+    static func dateLine(_ day: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "MM/dd/yyyy"
-        return formatter.string(from: sentAt)
+        return formatter.string(from: day)
     }
 
     static func message(_ action: Action, _ fields: TripUpdateFields) -> String {
-        (lines(action, fields, loaded: fields.isLoaded) + [dateLine()]).joined(separator: "\n")
+        (lines(action, fields, loaded: fields.isLoaded) + [dateLine(fields.date(for: action))]).joined(separator: "\n")
     }
 
     /// The load leaving the customer, then the empty left behind.
     static func swapMessage(picked: TripUpdateFields, dropped: TripUpdateFields) -> String {
-        (["Swap 🔁", ""] + lines(.pickup, picked, loaded: true) + [""] + lines(.dropoff, dropped, loaded: false) + ["", dateLine()])
+        (["Swap 🔁", ""] + lines(.pickup, picked, loaded: true) + [""] + lines(.dropoff, dropped, loaded: false) + ["", dateLine(picked.date(for: .pickup))])
             .joined(separator: "\n")
     }
 }
