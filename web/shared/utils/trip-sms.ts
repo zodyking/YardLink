@@ -79,27 +79,36 @@ function smsBodyLines(action: TripSmsAction, input: TripSmsFields): string[] {
   return lines
 }
 
+/** The day the update goes out, as the last line: MM/DD/YYYY. */
+export function smsDateLine(sentAt: Date = new Date()): string {
+  const mm = String(sentAt.getMonth() + 1).padStart(2, '0')
+  const dd = String(sentAt.getDate()).padStart(2, '0')
+  return `${mm}/${dd}/${sentAt.getFullYear()}`
+}
+
 /**
- * Dispatch SMS body for the iOS share sheet.
+ * Dispatch SMS body for the iOS share sheet, dated on its last line.
  *
  * Seal is omitted for empty boxes. Pickup attaches photos/docs separately;
  * drop-off is text only unless a swap is in progress.
  */
-export function formatTripSmsMessage(action: TripSmsAction, input: TripSmsFields): string {
-  return smsBodyLines(action, input).join('\n')
+export function formatTripSmsMessage(action: TripSmsAction, input: TripSmsFields, sentAt: Date = new Date()): string {
+  return [...smsBodyLines(action, input), smsDateLine(sentAt)].join('\n')
 }
 
 /**
  * Two-container swap SMS: the load leaving the customer, then the empty left
  * behind. Photos and documents from both boxes attach with the send.
  */
-export function formatSwapSmsMessage(picked: TripSmsFields, dropped: TripSmsFields): string {
+export function formatSwapSmsMessage(picked: TripSmsFields, dropped: TripSmsFields, sentAt: Date = new Date()): string {
   return [
     'Swap 🔁',
     '',
     ...smsBodyLines('pickup', { ...picked, isLoaded: true }),
     '',
     ...smsBodyLines('dropoff', { ...dropped, isLoaded: false }),
+    '',
+    smsDateLine(sentAt),
   ].join('\n')
 }
 

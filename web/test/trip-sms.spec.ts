@@ -8,6 +8,9 @@ import {
   tripSmsLocationName,
 } from '../shared/utils/trip-sms'
 
+
+const SENT = new Date(2026, 11, 17, 9, 30)
+
 describe('tripSmsAction', () => {
   it('uses pickup wording while the box is still in custody', () => {
     expect(tripSmsAction('IN_TRANSIT')).toBe('pickup')
@@ -61,13 +64,14 @@ describe('formatTripSmsMessage', () => {
       containerType: 'ZIM',
       originName: 'Port Everglades Terminal 3',
       destinationName: 'Coastal Tile Imports',
-    })).toBe([
+    }, SENT)).toBe([
       'Picked Up Load ⬆️',
       'CT: MSCU452189-4',
       'Seal: SL-778213',
       'Chassis: ABCD123456',
       '@Port Everglades Terminal 3',
       'ZIM Container',
+      '12/17/2026',
     ].join('\n'))
   })
 
@@ -79,12 +83,13 @@ describe('formatTripSmsMessage', () => {
       chassisNumber: 'WXYZ987654',
       containerType: 'CMA',
       originName: 'Hialeah Empty Depot',
-    })).toBe([
+    }, SENT)).toBe([
       'Picked Up Empty ⬆️',
       'CT: TGHU731004-0',
       'Chassis: WXYZ987654',
       '@Hialeah Empty Depot',
       'CMA Container',
+      '12/17/2026',
     ].join('\n'))
   })
 
@@ -96,12 +101,13 @@ describe('formatTripSmsMessage', () => {
       containerType: 'CMA',
       originName: 'Coastal Tile Imports',
       destinationName: 'Hialeah Empty Depot',
-    })).toBe([
+    }, SENT)).toBe([
       'Dropped Empty ⬇️',
       'CT: HLXU884560-5',
       'Chassis: LMNO246810',
       '@Hialeah Empty Depot',
       'CMA Container',
+      '12/17/2026',
     ].join('\n'))
   })
 
@@ -113,13 +119,14 @@ describe('formatTripSmsMessage', () => {
       chassisNumber: 'TRLR111111',
       containerType: 'TROPICAL',
       destinationName: 'Medley Distribution Center',
-    })).toBe([
+    }, SENT)).toBe([
       'Dropped Load ⬇️',
       'CT: CAIU298455-1',
       'Seal: SL-9911',
       'Chassis: TRLR111111',
       '@Medley Distribution Center',
       'Tropical Container',
+      '12/17/2026',
     ].join('\n'))
   })
 
@@ -128,10 +135,11 @@ describe('formatTripSmsMessage', () => {
       isLoaded: false,
       chassisNumber: 'CHSS000001',
       originName: 'Sensible Yard — Davie',
-    })).toBe([
+    }, SENT)).toBe([
       'Picked Up Empty ⬆️',
       'Chassis: CHSS000001',
       '@Sensible Yard — Davie',
+      '12/17/2026',
     ].join('\n'))
   })
 })
@@ -154,6 +162,7 @@ describe('formatSwapSmsMessage', () => {
         containerType: 'CMA',
         destinationName: 'Coastal Tile Imports',
       },
+      SENT,
     )).toBe([
       'Swap 🔁',
       '',
@@ -169,6 +178,8 @@ describe('formatSwapSmsMessage', () => {
       'Chassis: WXYZ987654',
       '@Coastal Tile Imports',
       'CMA Container',
+      '',
+      '12/17/2026',
     ].join('\n'))
   })
 })

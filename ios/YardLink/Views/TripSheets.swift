@@ -88,13 +88,21 @@ enum TripUpdate {
         return lines
     }
 
+    /// The day the update goes out, as the last line: MM/DD/YYYY.
+    static func dateLine(_ sentAt: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM/dd/yyyy"
+        return formatter.string(from: sentAt)
+    }
+
     static func message(_ action: Action, _ fields: TripUpdateFields) -> String {
-        lines(action, fields, loaded: fields.isLoaded).joined(separator: "\n")
+        (lines(action, fields, loaded: fields.isLoaded) + [dateLine()]).joined(separator: "\n")
     }
 
     /// The load leaving the customer, then the empty left behind.
     static func swapMessage(picked: TripUpdateFields, dropped: TripUpdateFields) -> String {
-        (["Swap 🔁", ""] + lines(.pickup, picked, loaded: true) + [""] + lines(.dropoff, dropped, loaded: false))
+        (["Swap 🔁", ""] + lines(.pickup, picked, loaded: true) + [""] + lines(.dropoff, dropped, loaded: false) + ["", dateLine()])
             .joined(separator: "\n")
     }
 }
