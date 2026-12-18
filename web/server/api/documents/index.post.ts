@@ -111,6 +111,7 @@ export default defineEventHandler(async (event) => {
       tripId: body.tripId,
       containerId,
       chassisId,
+      category: body.category,
       cropped: body.cropped,
     })
     if (page) {

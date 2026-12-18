@@ -33,8 +33,9 @@ export async function scanDocumentPage(
     tripId?: string | null
     containerId?: string | null
     chassisId?: string | null
-    /** The day the band shows: when the document was captured. */
+    /** When the document was first scanned (a retake keeps it), which picks its trip leg. */
     capturedAt?: Date
+    category?: string
     cropped?: boolean
     legacy?: boolean
   },
@@ -44,6 +45,7 @@ export async function scanDocumentPage(
     containerId: input.containerId ?? undefined,
     chassisId: input.chassisId ?? undefined,
     at: input.capturedAt,
+    category: input.category,
   })
   return cleanPage(input.bytes, { caption, cropped: input.cropped, legacy: input.legacy })
 }
@@ -145,6 +147,7 @@ async function rescanDocuments(db: DbExecutor, version: string, pauseMs: number)
           containerId: doc.containerId,
           chassisId: doc.chassisId,
           capturedAt: doc.createdAt,
+          category: doc.category,
           legacy,
         })
       }
@@ -264,6 +267,7 @@ export async function retakeDocumentPhoto(
         containerId: doc.containerId,
         chassisId: doc.chassisId,
         capturedAt: doc.createdAt,
+        category: doc.category,
         cropped: input.cropped,
       })
     : null
