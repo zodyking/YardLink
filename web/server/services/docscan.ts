@@ -169,7 +169,7 @@ class DocScanWorker {
           legacy: options.legacy || undefined,
         },
         // Flattening a 12 MP page takes a few seconds on one core.
-        options.timeoutMs ?? 60_000,
+        options.timeoutMs ?? 90_000,
       )
       if (!reply.ok) return failed(typeof reply.error === 'string' ? reply.error : 'Document scan failed.')
       const restored = await readFile(outPath)

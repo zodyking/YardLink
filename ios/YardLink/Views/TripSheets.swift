@@ -1027,6 +1027,30 @@ struct DocumentsSheet: View {
     }
 }
 
+/// A picture filling the screen: pinch to zoom, double-tap to zoom in or out.
+struct ZoomablePhoto: View {
+    let image: UIImage
+
+    @State private var zoom: CGFloat = 1
+    @State private var committed: CGFloat = 1
+
+    var body: some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(zoom)
+            .gesture(
+                MagnificationGesture()
+                    .onChanged { value in zoom = min(6, max(1, committed * value)) }
+                    .onEnded { _ in committed = zoom }
+            )
+            .onTapGesture(count: 2) {
+                zoom = zoom > 1 ? 1 : 2.5
+                committed = zoom
+            }
+    }
+}
+
 /// One picture, full screen, pinch to zoom, with the system share sheet for
 /// sending it on.
 struct DocumentViewer: View {
@@ -1037,8 +1061,6 @@ struct DocumentViewer: View {
     @State private var image: UIImage?
     /// The scanned page as a PDF, ready to share (paperwork only).
     @State private var pdf: URL?
-    @State private var zoom: CGFloat = 1
-    @State private var committed: CGFloat = 1
     @State private var failed = false
 
     var body: some View {
@@ -1046,19 +1068,7 @@ struct DocumentViewer: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(zoom)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { value in zoom = min(6, max(1, committed * value)) }
-                                .onEnded { _ in committed = zoom }
-                        )
-                        .onTapGesture(count: 2) {
-                            zoom = zoom > 1 ? 1 : 2.5
-                            committed = zoom
-                        }
+                    ZoomablePhoto(image: image)
                 } else if failed {
                     Text("This file could not be loaded.").foregroundColor(.white)
                 } else {

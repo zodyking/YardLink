@@ -46,7 +46,7 @@ from dewarping.dewarp import dewarp_image  # noqa: E402
 from dewarping.options import make_options  # noqa: E402
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '4.1'
+ENGINE_VERSION = '4.2'
 
 # Tilt the deskew pass will correct; past this it is more likely a page
 # photographed on purpose at an angle than a crooked shot.
@@ -414,7 +414,7 @@ def _flatten(page: np.ndarray) -> tuple[np.ndarray, bool]:
     only when it makes the page's lines measurably straighter — a flat page
     stays exactly as it was."""
     try:
-        result = dewarp_image(page, use_line_term=True, debug=False, opts=make_options('default'))
+        result = dewarp_image(page, use_line_term=True, debug=False, opts=make_options('default', interp='cubic', max_nfev=150, n_outlier_iter=1))
     except Exception:
         return page, False
     if result.params is None:
@@ -461,38 +461,67 @@ def _background_normalize(gray: np.ndarray) -> np.ndarray:
     since shading is smooth), then divide it out so all paper sits at white
     whatever the shadows and lighting were."""
     h, w = gray.shape[:2]
-    small_scale = 600.0 / max(h, w)
+    small_scale = 1000.0 / max(h, w)
     small = cv2.resize(gray, (max(1, int(w * small_scale)), max(1, int(h * small_scale))), interpolation=cv2.INTER_AREA)
-    k = max(9, (min(small.shape[:2]) // 25) | 1)
+    # Wider than any stroke, so closing erases the print; narrow enough, and
+    # only lightly smoothed, that a hard shadow edge stays a hard edge in the
+    # estimate instead of leaving a dark band to be mistaken for a line.
+    k = max(9, (min(small.shape[:2]) // 45) | 1)
     background = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    background = cv2.GaussianBlur(background, (0, 0), k / 3)
+    background = cv2.GaussianBlur(background, (0, 0), k / 6)
     background = cv2.resize(background, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32)
     flat = gray.astype(np.float32) / np.maximum(background, 1.0) * 255.0
     return np.clip(flat, 0, 255).astype(np.uint8)
 
 
-def _sauvola_threshold(g: np.ndarray, window: int, k: float) -> np.ndarray:
-    mean = cv2.boxFilter(g, cv2.CV_32F, (window, window), borderType=cv2.BORDER_REPLICATE)
-    square = cv2.boxFilter(g * g, cv2.CV_32F, (window, window), borderType=cv2.BORDER_REPLICATE)
-    std = np.sqrt(np.maximum(square - mean * mean, 0.0))
-    return mean * (1.0 + k * (std / 128.0 - 1.0))
-
-
 def _black_and_white(flat: np.ndarray) -> np.ndarray:
-    """Sauvola adaptive binarization: ink is what is darker than its own
-    neighbourhood by enough, so faint print and pencil count while paper
-    grain doesn't. The threshold is held between bounds so clean paper is
-    never ink and solid ink is never paper, and a narrow ramp around it
-    leaves each stroke's edge antialiased. Everything else snaps to pure
-    #FFFFFF or #000000."""
-    g = flat.astype(np.float32)
-    window = max(31, int(max(g.shape[:2]) * 0.02)) | 1
-    threshold = np.clip(_sauvola_threshold(g, window, 0.25), 120.0, 215.0)
-    ramp = 12.0
-    out = np.clip((g - threshold + ramp) / (2.0 * ramp), 0.0, 1.0) * 255.0
-    out[out >= 200.0] = 255.0
-    out[out <= 55.0] = 0.0
-    return out.astype(np.uint8)
+    """Ink to pure #000000, paper to pure #FFFFFF, by hysteresis.
+
+    How dark the ink is varies across a page (a bold title, faint carbon
+    print, a pen signature), so the thresholds follow the local ink: each
+    area's darkest ink is measured, a pixel well into that is *strong* ink,
+    and a lighter pixel is kept as ink only where it joins strong ink. A
+    faint letter therefore comes out whole, edge to edge, while the grain of
+    paper and sensor — however dark it gets in a shadow — has no strong core
+    and drops out. A floor tied to the measured paper noise keeps blank
+    paper from ever producing ink. Stroke edges get one pixel of
+    antialiasing; everything else is pure black or pure white."""
+    darkness = 255.0 - cv2.GaussianBlur(flat, (0, 0), 1.0).astype(np.float32)
+
+    # Paper's own noise: the spread of darkness over what is mostly paper.
+    sample = darkness[::4, ::4]
+    centre = float(np.median(sample))
+    noise = max(2.0, 1.4826 * float(np.median(np.abs(sample - centre))))
+
+    # The ink each area holds: the darkest strokes nearby, spread smoothly.
+    h, w = darkness.shape[:2]
+    scale = 400.0 / max(h, w)
+    small = cv2.resize(darkness, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    reach = max(3, int(max(small.shape[:2]) * 0.03)) | 1
+    local_ink = cv2.dilate(small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+    local_ink = cv2.GaussianBlur(local_ink, (0, 0), reach / 2.0)
+    local_ink = cv2.resize(local_ink, (w, h), interpolation=cv2.INTER_LINEAR)
+
+    # Each stroke's edge sits at half its own darkness (the darkest pixel a
+    # stroke-width away), so faint print and bold print both keep their real
+    # thickness instead of thinning out or bleeding into the paper.
+    stroke = max(5, int(round(max(h, w) / 11.0 / 300.0 * 9))) | 1
+    peak = cv2.dilate(darkness, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (stroke, stroke)))
+    strong = darkness > np.maximum(8.0 * noise + centre, 0.3 * local_ink)
+    weak = (darkness > 0.5 * peak) & (darkness > 4.0 * noise + centre)
+
+    # Keep each patch of weak ink that holds strong ink.
+    count, labels = cv2.connectedComponents(weak.astype(np.uint8), connectivity=8)
+    has_core = np.zeros(count, dtype=bool)
+    has_core[np.unique(labels[strong])] = True
+    has_core[0] = False
+    ink = has_core[labels]
+
+    out = np.where(ink, 0, 255).astype(np.uint8)
+    out = cv2.GaussianBlur(out, (0, 0), 0.6)
+    out[out >= 200] = 255
+    out[out <= 55] = 0
+    return out
 
 
 def _despeckle(bw: np.ndarray, dpi: float) -> tuple[np.ndarray, bool]:
@@ -506,23 +535,18 @@ def _despeckle(bw: np.ndarray, dpi: float) -> tuple[np.ndarray, bool]:
     h, w = bw.shape[:2]
     speck = max(4, int(6 * (dpi / 300.0) ** 2))
     thick = 0.02 * min(h, w)
-    remove = np.zeros(count, dtype=bool)
+    x, y, cw, ch, area = (stats[:, i] for i in range(5))
+    touches = (x == 0) | (y == 0) | (x + cw >= w) | (y + ch >= h)
+    # A sliver of background, the sheet's own edge or a curled edge's
+    # shadow along the rim: lying entirely in the outer margin, and either
+    # touching the edge or running along much of the side.
+    band_x, band_y = 0.04 * w, 0.04 * h
+    side = (x + cw <= band_x) | (x >= w - band_x)
+    top_bottom = (y + ch <= band_y) | (y >= h - band_y)
+    rim = (side | top_bottom) & (touches | (side & (ch > 0.1 * h)) | (top_bottom & (cw > 0.1 * w)))
+    remove = ((area <= speck) & (np.maximum(cw, ch) <= 4)) | rim
+    remove[0] = False
     obstructed = False
-    for i in range(1, count):
-        x, y, bw_, bh, area = stats[i]
-        if area <= speck and max(bw_, bh) <= 4:
-            remove[i] = True
-            continue
-        touches = x == 0 or y == 0 or x + bw_ >= w or y + bh >= h
-        # A sliver of background, the sheet's own edge or a curled edge's
-        # shadow along the rim: lying entirely in the outer margin, and
-        # either touching the edge or running along much of the side.
-        band_x, band_y = 0.04 * w, 0.04 * h
-        side = x + bw_ <= band_x or x >= w - band_x
-        top_bottom = y + bh <= band_y or y >= h - band_y
-        if (side or top_bottom) and (touches or (side and bh > 0.1 * h) or (top_bottom and bw_ > 0.1 * w)):
-            remove[i] = True
-            continue
     out = bw.copy()
     if remove.any():
         out[remove[labels]] = 255
@@ -540,21 +564,24 @@ def _despeckle(bw: np.ndarray, dpi: float) -> tuple[np.ndarray, bool]:
     margin[:my, :] = margin[-my:, :] = True
     margin[:, :mx] = margin[:, -mx:] = True
     for i in range(1, count):
-        x, y, bw_, bh, area = stats[i]
-        blob = labels == i
+        x, y, bw_, bh, _area = stats[i]
+        # Work inside the mass's own box (padded for the grow below).
+        x0, y0, x1, y1 = max(0, x - 3), max(0, y - 3), min(w, x + bw_ + 3), min(h, y + bh + 3)
+        blob = labels[y0:y1, x0:x1] == i
+        region = out[y0:y1, x0:x1]
+        inside = blob & ~margin[y0:y1, x0:x1]
         if not (x == 0 or y == 0 or x + bw_ >= w or y + bh >= h):
             # A heavy band lying wholly in the outer margin is the sheet's
             # rim or its shadow, not print.
-            if not (blob & ~margin).any():
-                out[blob] = 255
+            if not inside.any():
+                region[blob] = 255
             continue
-        inside = blob & ~margin
         if inside.sum() < 0.0005 * h * w:
             # Just the rim: the sheet's edge or its shadow.
-            out[blob] = 255
+            region[blob] = 255
             continue
         grown = cv2.dilate(blob.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-        out[grown & (out < 128)] = 255
+        region[grown & (region < 128)] = 255
         obstructed = True
     return out, obstructed
 

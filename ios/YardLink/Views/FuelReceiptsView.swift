@@ -629,6 +629,7 @@ private struct FuelReceiptDetailSheet: View {
     @State private var savingPhoto = false
     @State private var photoVersion: String
     @State private var retakeAdvice: String?
+    @State private var viewingPhoto = false
 
     init(receipt: FuelReceiptSummary, onChanged: @escaping () -> Void) {
         self.receipt = receipt
@@ -659,10 +660,25 @@ private struct FuelReceiptDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
-                    FuelReceiptImage(receiptId: receipt.id, version: photoVersion)
-                        .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous).stroke(Brand.line))
+                    Button {
+                        viewingPhoto = true
+                    } label: {
+                        FuelReceiptImage(receiptId: receipt.id, version: photoVersion)
+                            .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 220)
+                            .clipShape(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Brand.controlRadius, style: .continuous).stroke(Brand.line))
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .padding(7)
+                                    .background(Circle().fill(Color.black.opacity(0.55)))
+                                    .padding(8)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Receipt photo")
+                    .accessibilityHint("Opens it full screen.")
 
                     if let retakeAdvice {
                         Label(retakeAdvice, systemImage: "exclamationmark.triangle.fill")
@@ -755,6 +771,14 @@ private struct FuelReceiptDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
+            }
+            .fullScreenCover(isPresented: $viewingPhoto) {
+                FuelReceiptPhotoViewer(
+                    receiptId: receipt.id,
+                    version: photoVersion,
+                    title: (receipt.stationName?.isEmpty == false ? receipt.stationName : nil) ?? "Fuel Receipt"
+                )
+                .environmentObject(model)
             }
             .fullScreenCover(isPresented: $retaking) {
                 DocumentScanCapture { pages, cropped in
@@ -895,4 +919,57 @@ private struct FuelReceiptDetailSheet: View {
 func receiptFileName(_ id: String, _ data: Data) -> String {
     let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
     return "receipt-\(id.prefix(8)).\(isPNG ? "png" : "jpg")"
+}
+
+/// A receipt's photo full screen: pinch to zoom, share it on.
+private struct FuelReceiptPhotoViewer: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let receiptId: String
+    let version: String
+    let title: String
+
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let image {
+                    ZoomablePhoto(image: image)
+                } else if failed {
+                    Text("This photo could not be loaded.").foregroundColor(.white)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarBackground(Color.black, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    if let image {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview(title, image: Image(uiImage: image))) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            guard image == nil, let api = model.api else { return }
+            if let data = try? await api.data("/api/fuel-receipts/\(receiptId)/file", query: version.isEmpty ? [:] : ["v": version]),
+               let loaded = UIImage(data: data) {
+                image = loaded
+            } else {
+                failed = true
+            }
+        }
+    }
 }
