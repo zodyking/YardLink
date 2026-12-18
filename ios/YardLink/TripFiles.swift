@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import VisionKit
 
 extension UIImage {
     /// The photo as a `data:image/jpeg;base64,…` address, scaled down so it
@@ -148,6 +149,8 @@ enum TripFiles {
         let category: String
         let tripId: String?
         let containerId: String?
+        /// Already found and squared up by the phone's document scanner.
+        let cropped: Bool
     }
 
     /// Save a photo and answer the new document's id.
@@ -157,9 +160,15 @@ enum TripFiles {
         named fileName: String,
         kind: DocumentKind = .equipmentPhoto,
         to scope: FileScope,
-        api: APIClient?
+        api: APIClient?,
+        cropped: Bool = false
     ) async throws -> String {
-        guard let api, let dataUrl = image.jpegDataUrl(maxDimension: 2000) else {
+        // Paperwork goes up larger and sharper: fine print needs the pixels
+        // to come out readable once the server turns it black and white.
+        let dataUrl = kind.isPaperDocument
+            ? image.jpegDataUrl(maxDimension: 3200, quality: 0.9)
+            : image.jpegDataUrl(maxDimension: 2000)
+        guard let api, let dataUrl else {
             throw APIError(status: 0, message: "The photo could not be prepared. Try taking it again.", flags: [:])
         }
         let saved: DocumentEnvelope = try await api.post(
@@ -169,7 +178,8 @@ enum TripFiles {
                 fileName: fileName,
                 category: kind.rawValue,
                 tripId: scope.query["tripId"],
-                containerId: scope.query["containerId"]
+                containerId: scope.query["containerId"],
+                cropped: cropped
             ),
             patient: true
         )
@@ -213,6 +223,58 @@ struct CameraCapture: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             parent.dismiss()
+        }
+    }
+}
+
+/// Apple's document scanner (the one in Notes): it finds the page live,
+/// captures it when it holds still, and squares it up, page after page.
+/// Where the phone can't run it, the plain camera stands in.
+struct DocumentScanCapture: View {
+    let onPages: ([UIImage], _ cropped: Bool) -> Void
+
+    var body: some View {
+        if VNDocumentCameraViewController.isSupported {
+            Scanner(onPages: { onPages($0, true) })
+        } else {
+            CameraCapture { onPages([$0], false) }
+        }
+    }
+
+    private struct Scanner: UIViewControllerRepresentable {
+        let onPages: ([UIImage]) -> Void
+        @Environment(\.dismiss) private var dismiss
+
+        func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+        func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+            let scanner = VNDocumentCameraViewController()
+            scanner.delegate = context.coordinator
+            return scanner
+        }
+
+        func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
+
+        final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+            private let parent: Scanner
+
+            init(_ parent: Scanner) {
+                self.parent = parent
+            }
+
+            func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+                let pages = (0..<scan.pageCount).map { scan.imageOfPage(at: $0) }
+                if !pages.isEmpty { parent.onPages(pages) }
+                parent.dismiss()
+            }
+
+            func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+                parent.dismiss()
+            }
+
+            func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+                parent.dismiss()
+            }
         }
     }
 }

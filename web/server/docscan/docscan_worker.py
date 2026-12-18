@@ -10,17 +10,17 @@ way the OpenOCR worker does (server/ocr/openocr_worker.py): one long-lived
 process reading requests and replying over stdout, started by
 server/services/docscan.ts.
 
-The output is grayscale. A color photo of a paper document never reads as
-"a regular PDF" no matter how clean it is — every familiar scanned business
-document (BOL, EIR, gate ticket) is black ink on white paper, and getting
-there is also what makes the contrast pass below effective. It is still
+The output is black ink on white paper (adaptive Sauvola thresholding). A
+color or gray photo of a paper document never reads as "a regular PDF" no
+matter how clean it is — every familiar scanned business document (BOL,
+EIR, gate ticket) is black ink on white paper. It is still
 just a plain image (JPEG) afterward, same as any other photo, so it goes
 out over SMS/MMS exactly as it did before.
 
 Two failure modes matter more than fine-tuning the "look": (1) the page-
 boundary detector locking onto the wrong rectangle — a shadow, a clipboard
 edge, a dashboard — and warping the photo into garbage, and (2) the
-contrast pass finding nothing to work with (a near-uniform, out-of-focus,
+thresholding finding nothing to work with (a near-uniform, out-of-focus,
 or otherwise unreadable frame) and returning a flat gray rectangle. Both
 are guarded here: boundary detection is gated on the candidate actually
 looking like a rectangular page (size and corner angles), and the final
@@ -51,14 +51,14 @@ import cv2
 import numpy as np
 
 ENGINE = 'docscan-classical'
-ENGINE_VERSION = '2.1'
+ENGINE_VERSION = '3.0'
 
 # A page this skewed is almost certainly not actually tilted on purpose.
 _MAX_DESKEW_DEG = 20.0
 _MIN_DESKEW_DEG = 0.3
 # Downscale very large phone photos before the expensive steps; a cleaned-up
 # document only needs to be sharp enough to read and to send by SMS/MMS.
-_MAX_WORKING_DIM = 2200
+_MAX_WORKING_DIM = 3200
 
 # A detected quad outside this share of the frame is more likely noise (a
 # sticker, a shadow) or the frame's own border than an actual page.
@@ -314,10 +314,6 @@ def _deskew_small_angle(bgr: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(bgr, matrix, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def _denoise(gray: np.ndarray) -> np.ndarray:
-    return cv2.bilateralFilter(gray, d=7, sigmaColor=35, sigmaSpace=35)
-
-
 def _illumination_correct(gray: np.ndarray) -> np.ndarray:
     """Estimate the paper's own shading with a morphological close (a
     structuring element wide enough to erase text strokes but narrow enough
@@ -333,32 +329,35 @@ def _illumination_correct(gray: np.ndarray) -> np.ndarray:
     return np.clip(corrected, 0, 255).astype(np.uint8)
 
 
-def _scan_contrast(flat: np.ndarray) -> np.ndarray:
-    """Push the page toward the crisp black-ink-on-white-paper look of an
-    actual scan. A percentile-based stretch drives the (now dominant,
-    near-white) background to pure white and the darkest ink toward black;
-    a gamma above 1 on top of that pulls mid-dark ink further down without
-    also crushing a lighter mark — a stamp, a signature, pencil — the way a
-    hard black/white threshold would erase it outright."""
-    # Paper is most of the page, so well below the top percentile is still
-    # paper: stretching from there sends the gray haze of a phone photo to
-    # the clean white of a scanner.
-    lo, hi = np.percentile(flat, [2, 75])
-    span = max(hi - lo, 1.0)
-    stretched = np.clip((flat.astype(np.float32) - lo) / span, 0, 1)
-    curved = np.power(stretched, 1.25)
-    return np.clip(curved * 255.0, 0, 255).astype(np.uint8)
+def _binarize(flat: np.ndarray) -> np.ndarray:
+    """Black ink on white paper, the way a scanner's document mode prints it:
+    Sauvola's adaptive threshold (Sauvola & Pietikäinen 2000, the standard
+    for document binarization) decides ink from paper against each pixel's
+    own neighbourhood, so faint print in a shadow still counts as ink and a
+    smudge of shading on paper still counts as paper. A narrow ramp around
+    the threshold, instead of a hard cut, keeps letters' edges smooth
+    rather than jagged."""
+    g = flat.astype(np.float64)
+    window = max(15, (min(g.shape[:2]) // 40) | 1)
+    mean = cv2.boxFilter(g, -1, (window, window), borderType=cv2.BORDER_REPLICATE)
+    square = cv2.boxFilter(g * g, -1, (window, window), borderType=cv2.BORDER_REPLICATE)
+    std = np.sqrt(np.maximum(square - mean * mean, 0.0))
+    threshold = mean * (1.0 + 0.18 * (std / 128.0 - 1.0))
+    ramp = 10.0
+    out = np.clip((g - threshold + ramp) / (2 * ramp), 0.0, 1.0) * 255.0
+    # Lone specks of sensor noise on the paper go; strokes stay.
+    return cv2.medianBlur(out.astype(np.uint8), 3)
 
 
-def _sharpen_light(gray: np.ndarray) -> np.ndarray:
-    # The contrast pass already does most of the work of making edges
-    # crisp, so this is a light touch — just enough to clean up text edges
-    # softened by the earlier blur, without the halo a stronger unsharp
-    # mask would ring around every letter on top of that much contrast.
-    f = gray.astype(np.float32)
-    blurred = cv2.GaussianBlur(f, (0, 0), 1.0)
-    sharpened = cv2.addWeighted(f, 1.3, blurred, -0.3, 0)
-    return np.clip(sharpened, 0, 255).astype(np.uint8)
+def _upscale_small_page(gray: np.ndarray) -> np.ndarray:
+    """A page that came out small (a far-off shot, a low-res upload) is
+    enlarged before thresholding so letters have enough pixels to keep
+    their shape."""
+    longest = max(gray.shape[:2])
+    if longest >= 2000:
+        return gray
+    factor = 2000.0 / longest
+    return cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
 
 
 def _assert_plausible_scan(result: np.ndarray) -> None:
@@ -371,7 +370,8 @@ def _assert_plausible_scan(result: np.ndarray) -> None:
     mean = float(result.mean())
     if std < 8.0:
         raise RestoreQualityError('the result is almost perfectly flat — the page was likely not found')
-    if mean < 25.0 or mean > 250.0:
+    # A real form is mostly white paper, so only an all-white page fails.
+    if mean < 25.0 or mean > 253.5:
         raise RestoreQualityError('the result is nearly all one tone')
 
 
@@ -384,23 +384,31 @@ def _downscale_for_working(bgr: np.ndarray) -> np.ndarray:
     return cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
 
 
-def restore_document_photo(bgr: np.ndarray) -> tuple[np.ndarray, dict]:
+def restore_document_photo(bgr: np.ndarray, cropped: bool = False) -> tuple[np.ndarray, dict]:
+    """`cropped` is for a page the phone's own document scanner already
+    found and squared up: only the cleanup runs, since looking for a page
+    inside a page would crop to a table on it."""
     working = _downscale_for_working(bgr)
-    quad = _find_paper_quad(working)
-    if quad is None:
-        quad = _find_document_quad(working)
-    if quad is not None:
+    quad = None
+    if not cropped:
+        quad = _find_paper_quad(working)
+        if quad is None:
+            quad = _find_document_quad(working)
+    if cropped:
+        page = working
+        applied = 'scanner'
+    elif quad is not None:
         page = _trim(_warp_to_quad(working, quad))
         applied = 'perspective'
     else:
         page = _deskew_small_angle(working)
         applied = 'deskew'
 
-    gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
-    gray = _denoise(gray)
+    gray = _upscale_small_page(cv2.cvtColor(page, cv2.COLOR_BGR2GRAY))
+    # Only a whisper of blur: enough to calm sensor grain, not to soften print.
+    gray = cv2.GaussianBlur(gray, (0, 0), 0.6)
     flat = _illumination_correct(gray)
-    scanned = _scan_contrast(flat)
-    final = _sharpen_light(scanned)
+    final = _binarize(flat)
     _assert_plausible_scan(final)
     return final, {'boundary': applied}
 
@@ -516,7 +524,7 @@ def main() -> int:
             if cmd == 'caption':
                 result, meta = src, {'boundary': None}
             else:
-                result, meta = restore_document_photo(src)
+                result, meta = restore_document_photo(src, cropped=bool(req.get('cropped')))
             if req.get('caption'):
                 result = add_caption_band(result, req['caption'])
             quality = int(req.get('quality') or 90)

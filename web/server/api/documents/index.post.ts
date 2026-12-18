@@ -17,6 +17,8 @@ const schema = z.object({
   containerId: z.string().uuid().optional(),
   chassisId: z.string().uuid().optional(),
   locationId: z.string().uuid().optional(),
+  /** The phone's document scanner already found and squared up the page. */
+  cropped: z.boolean().optional(),
 })
 
 /** The shape the driver app and the web console both read back. */
@@ -80,7 +82,7 @@ export default defineEventHandler(async (event) => {
   if (mimeType.startsWith('image/') && (DOCUMENT_SCAN_CATEGORIES as readonly string[]).includes(body.category)) {
     const caption = await documentCaption(db, auth.companyId, { tripId: body.tripId, containerId, chassisId })
     const scanner = useDocScanWorker()
-    let scanned = await scanner.restore(bytes, { caption })
+    let scanned = await scanner.restore(bytes, { caption, cropped: body.cropped })
     if (!scanned.ok && caption.length) scanned = await scanner.restore(bytes, { caption, cleanup: false })
     if (scanned.ok && scanned.image) {
       bytes = scanned.image

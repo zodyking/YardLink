@@ -23,7 +23,7 @@ export interface DocScanResult {
   engineVersion: string | null
   width: number | null
   height: number | null
-  boundary: 'perspective' | 'deskew' | null
+  boundary: 'perspective' | 'deskew' | 'scanner' | null
   latencyMs: number
   error?: string
 }
@@ -109,6 +109,8 @@ class DocScanWorker {
       caption?: DocScanCaptionField[]
       /** False adds only the band, leaving the photo itself as it is. */
       cleanup?: boolean
+      /** The page is already found and squared up; only clean it. */
+      cropped?: boolean
     } = {},
   ): Promise<DocScanResult> {
     const started = Date.now()
@@ -124,6 +126,7 @@ class DocScanWorker {
           out_path: outPath,
           quality: options.quality ?? 90,
           caption: options.caption?.length ? options.caption : undefined,
+          cropped: options.cropped || undefined,
         },
         options.timeoutMs ?? 30_000,
       )
@@ -149,7 +152,7 @@ class DocScanWorker {
         engineVersion: typeof reply.engineVersion === 'string' ? reply.engineVersion : null,
         width: typeof reply.width === 'number' ? reply.width : null,
         height: typeof reply.height === 'number' ? reply.height : null,
-        boundary: meta.boundary === 'perspective' || meta.boundary === 'deskew' ? meta.boundary : null,
+        boundary: meta.boundary === 'perspective' || meta.boundary === 'deskew' || meta.boundary === 'scanner' ? meta.boundary : null,
         latencyMs: Date.now() - started,
       }
     }

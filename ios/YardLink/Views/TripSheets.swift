@@ -789,8 +789,19 @@ struct DocumentsSheet: View {
                 }
             )
             .fullScreenCover(item: $capturing) { kind in
-                CameraCapture { image in
-                    Task { await add(image, kind: kind) }
+                Group {
+                    if kind.isPaperDocument {
+                        // Paperwork goes through the document scanner, a page at a time.
+                        DocumentScanCapture { pages, cropped in
+                            Task {
+                                for page in pages { await add(page, kind: kind, cropped: cropped) }
+                            }
+                        }
+                    } else {
+                        CameraCapture { image in
+                            Task { await add(image, kind: kind) }
+                        }
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -874,7 +885,7 @@ struct DocumentsSheet: View {
         loading = false
     }
 
-    private func add(_ image: UIImage, kind: DocumentKind) async {
+    private func add(_ image: UIImage, kind: DocumentKind, cropped: Bool = false) async {
         working = true
         workingKind = kind
         defer { working = false; workingKind = nil }
@@ -884,7 +895,7 @@ struct DocumentsSheet: View {
             taken: files.map(\.fileName)
         )
         do {
-            try await TripFiles.upload(image, named: name, kind: kind, to: scope, api: model.api)
+            try await TripFiles.upload(image, named: name, kind: kind, to: scope, api: model.api, cropped: cropped)
             await load()
         } catch {
             errorMessage = model.handle(error)
