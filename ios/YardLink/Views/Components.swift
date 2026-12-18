@@ -610,3 +610,63 @@ struct ShipcsxBadge: View {
             .accessibilityLabel("ShipCSX: \(text)")
     }
 }
+
+/// A small side-on drawing of a rig, in the style of the terminal apps
+/// drivers already know: any mix of container, chassis and tractor. Used to
+/// show at a glance what each choice leaves behind.
+struct RigGlyph: View {
+    var container = false
+    var chassis = false
+    var tractor = false
+    var color: Color = Brand.muted.opacity(0.75)
+
+    private let trailerWidth: CGFloat = 44
+    private let cabWidth: CGFloat = 18
+
+    var body: some View {
+        Canvas { context, _ in
+            let wheelY: CGFloat = 25
+            var x: CGFloat = 0
+            func wheel(_ cx: CGFloat) {
+                let ring = Path(ellipseIn: CGRect(x: cx - 3.2, y: wheelY - 3.2, width: 6.4, height: 6.4))
+                context.fill(ring, with: .color(color))
+                context.fill(Path(ellipseIn: CGRect(x: cx - 1.3, y: wheelY - 1.3, width: 2.6, height: 2.6)), with: .color(.white))
+            }
+            if container || chassis {
+                if container {
+                    let box = CGRect(x: x, y: 4, width: trailerWidth, height: chassis ? 15 : 18)
+                    context.fill(Path(roundedRect: box, cornerRadius: 1.5), with: .color(color))
+                    var rib = box.minX + 3
+                    while rib < box.maxX - 2 {
+                        context.fill(Path(CGRect(x: rib, y: box.minY + 2, width: 0.9, height: box.height - 4)), with: .color(.white.opacity(0.7)))
+                        rib += 3
+                    }
+                }
+                if chassis {
+                    context.fill(Path(CGRect(x: x, y: 20, width: trailerWidth + (tractor ? 2 : 0), height: 2.6)), with: .color(color))
+                    wheel(x + 6)
+                    wheel(x + 13)
+                }
+                x += trailerWidth + 2
+            }
+            if tractor {
+                var cab = Path()
+                cab.move(to: CGPoint(x: x, y: 22.5))
+                cab.addLine(to: CGPoint(x: x, y: 14))
+                cab.addLine(to: CGPoint(x: x + 4, y: 14))
+                cab.addLine(to: CGPoint(x: x + 4, y: 5))
+                cab.addLine(to: CGPoint(x: x + 12, y: 5))
+                cab.addLine(to: CGPoint(x: x + cabWidth, y: 13))
+                cab.addLine(to: CGPoint(x: x + cabWidth, y: 22.5))
+                cab.closeSubpath()
+                context.fill(cab, with: .color(color))
+                context.fill(Path(roundedRect: CGRect(x: x + 8, y: 7.5, width: 4.5, height: 5), cornerRadius: 0.8), with: .color(.white))
+                wheel(x + 4)
+                wheel(x + 13)
+            }
+        }
+        .frame(width: (container || chassis ? trailerWidth + 2 : 0) + (tractor ? cabWidth : 0), height: 30)
+        .frame(width: 64, alignment: .center)
+        .accessibilityHidden(true)
+    }
+}

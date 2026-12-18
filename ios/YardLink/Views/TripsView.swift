@@ -960,13 +960,13 @@ struct ArriveView: View {
     private var hasChassis: Bool { detail.trip.chassisId != nil }
     private var isBare: Bool { detail.trip.isBareChassis }
     private var canArrive: Bool {
-        detail.destination?.id != nil && !submitting && (intermediateStop || !hasChassis || retainChassis != nil)
+        detail.destination?.id != nil && !submitting && (isBobtail || selected != nil)
     }
 
     private var isBobtail: Bool { detail.trip.isBobtail }
 
     private var placeSentence: String {
-        if intermediateStop { return "Everything stays on your truck. This leg ends and the next one starts from here." }
+        if intermediateStop { return "This leg ends and the next one starts from here." }
         if isBobtail { return "The bobtail ends here." }
         if isBare { return "This trip ends here." }
         if detail.trip.swapPairTripId != nil && !(detail.trip.isLoaded ?? false) {
@@ -974,7 +974,7 @@ struct ArriveView: View {
         }
         switch detail.destination?.type {
         case "CUSTOMER": return "The container stays at the customer to load. This trip ends."
-        case "COMPANY_YARD": return "Yard stop. The container stays here. This trip ends."
+        case "COMPANY_YARD": return "The container stays in the yard. This trip ends."
         case "MARINE_TERMINAL", "RAIL_TERMINAL": return "The container is returned. This trip ends."
         default: return "This trip ends here."
         }
@@ -986,50 +986,17 @@ struct ArriveView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let errorMessage { ErrorBanner(message: errorMessage) }
 
+                    place
+
                     if !isBobtail {
                         SectionTitle(text: "What happens here?")
-                        choice(
-                            title: "Drop off",
-                            detail: "Leave equipment here and end the trip.",
-                            selected: !intermediateStop
-                        ) { intermediateStop = false }
-                        choice(
-                            title: "Intermediate stop",
-                            detail: "Keep the container and chassis and start the next leg from here. Nothing is closed out.",
-                            selected: intermediateStop
-                        ) { intermediateStop = true }
-                    }
-
-                    Card {
-                        Text(isBobtail ? "Finishing at" : (intermediateStop ? "Stopping at" : "Dropping off at"))
-                            .font(.footnote)
-                            .foregroundColor(Brand.muted)
-                        Text(detail.destination?.name ?? "No drop-off set")
-                            .font(.title3.weight(.bold))
-                            .foregroundColor(Brand.navy)
-                        Text(Words.locationType(detail.destination?.type))
-                            .font(.subheadline)
-                            .foregroundColor(Brand.muted)
-                        Divider()
-                        InfoRow(label: "Container", value: detail.container?.number)
-                        InfoRow(label: "Chassis", value: detail.chassis?.number)
-                        Text(placeSentence)
-                            .font(.subheadline)
-                            .foregroundColor(Brand.navy)
-                    }
-
-                    if hasChassis && !intermediateStop {
-                        SectionTitle(text: isBare ? "This chassis" : "Chassis")
-                        choice(
-                            title: isBare ? "Keep with you" : "Drop container + chassis",
-                            detail: isBare ? "Stay assigned after this stop" : "Both stay at this location",
-                            selected: retainChassis == true
-                        ) { retainChassis = true }
-                        choice(
-                            title: isBare ? "Park here" : "Drop container only",
-                            detail: isBare ? "Leave the chassis at this location" : "You keep the chassis for the next move. Home opens a chassis-only trip.",
-                            selected: retainChassis == false
-                        ) { retainChassis = false }
+                        VStack(spacing: 0) {
+                            ForEach(Array(options.enumerated()), id: \.element) { index, option in
+                                if index > 0 { Divider().padding(.leading, 88) }
+                                optionRow(option)
+                            }
+                        }
+                        .cardSurface()
                     }
 
                     SectionTitle(text: "Notes (optional)")
@@ -1058,28 +1025,102 @@ struct ArriveView: View {
         }
     }
 
-    private func choice(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundColor(selected ? Brand.linkBlue : Brand.muted)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundColor(Brand.navy)
-                    Text(detail).font(.footnote).foregroundColor(Brand.muted)
-                }
-                Spacer(minLength: 0)
+    /// The three things a driver can do at a stop, as the terminal apps show
+    /// them: one row each, with a drawing of what stays behind.
+    private enum Option: Hashable {
+        case dropContainer, dropBoth, parkChassis, keepChassis, intermediate
+    }
+
+    private var options: [Option] {
+        if isBare { return [.parkChassis, .keepChassis, .intermediate] }
+        if !hasChassis { return [.dropContainer, .intermediate] }
+        return [.dropContainer, .dropBoth, .intermediate]
+    }
+
+    private var selected: Option? {
+        if intermediateStop { return .intermediate }
+        if !hasChassis { return retainChassis == nil ? nil : .dropContainer }
+        switch retainChassis {
+        case true?: return isBare ? .keepChassis : .dropBoth
+        case false?: return isBare ? .parkChassis : .dropContainer
+        case nil: return nil
+        }
+    }
+
+    private func pick(_ option: Option) {
+        intermediateStop = option == .intermediate
+        switch option {
+        case .dropBoth, .keepChassis: retainChassis = true
+        case .dropContainer, .parkChassis: retainChassis = false
+        case .intermediate: retainChassis = nil
+        }
+    }
+
+    private func optionRow(_ option: Option) -> some View {
+        let isOn = selected == option
+        let (title, line, glyph): (String, String, RigGlyph) = {
+            switch option {
+            case .dropContainer:
+                return ("Drop Container", hasChassis ? "You keep the chassis" : "The container stays here", RigGlyph(container: true))
+            case .dropBoth:
+                return ("Drop Container & Chassis", "Both stay here", RigGlyph(container: true, chassis: true))
+            case .parkChassis:
+                return ("Park Chassis Here", "The chassis stays here", RigGlyph(chassis: true))
+            case .keepChassis:
+                return ("Keep Chassis", "It stays on your truck", RigGlyph(chassis: true, tractor: true))
+            case .intermediate:
+                return ("Intermediate Stop", "Everything stays on, next leg starts here", RigGlyph(container: !isBare, chassis: hasChassis, tractor: true))
             }
-            .padding(14)
-            .background(Brand.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(selected ? Brand.linkBlue : Brand.line, lineWidth: selected ? 2 : 1)
-            )
+        }()
+        return Button { pick(option) } label: {
+            HStack(spacing: 12) {
+                glyph
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(Brand.navy)
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundColor(Brand.muted)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundColor(isOn ? Brand.linkBlue : Brand.line)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 14)
+            .background(isOn ? Brand.linkBlue.opacity(0.06) : Color.clear)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// Where, and what's on the truck, in two lines.
+    private var place: some View {
+        Card {
+            HStack(alignment: .firstTextBaseline) {
+                Text(detail.destination?.name ?? "No drop-off set")
+                    .font(.title3.weight(.bold))
+                    .foregroundColor(Brand.navy)
+                Spacer(minLength: 8)
+                Text(Words.locationType(detail.destination?.type))
+                    .font(.footnote)
+                    .foregroundColor(Brand.muted)
+            }
+            let equipment = [detail.container?.number, detail.chassis?.number].compactMap { $0 }
+            if !equipment.isEmpty {
+                Text(equipment.joined(separator: " · "))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundColor(Brand.muted)
+            }
+            if selected != nil || isBobtail {
+                Text(placeSentence)
+                    .font(.footnote)
+                    .foregroundColor(Brand.navy)
+            }
+        }
     }
 
     private struct ArriveBody: Encodable {
